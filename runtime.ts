@@ -538,7 +538,7 @@ export class SessionRuntime {
       let extraction: Extraction;
       let proposalInput: ReturnType<typeof extractionProposal>;
       try {
-        extraction = validateExtraction(parseJsonResult(saved.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session));
+        extraction = validateExtraction(parseJsonResult(saved.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session), dossier.facts);
         proposalInput = extractionProposal(extraction, session, dossier, transcript);
       } catch (error) {
         if (error instanceof PolicyError || error instanceof ZodError) continue;
@@ -616,7 +616,7 @@ export class SessionRuntime {
       let extraction: Extraction;
       let proposalInput: ReturnType<typeof extractionProposal>;
       try {
-        extraction = validateExtraction(parseJsonResult(output.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session));
+        extraction = validateExtraction(parseJsonResult(output.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session), dossier.facts);
         proposalInput = extractionProposal(extraction, session, dossier, transcript);
       } catch (error) {
         // Only malformed model output is repairable. Operational failures and

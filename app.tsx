@@ -1,3 +1,4 @@
+import { reportedTimeReviewWarning } from "./reported-time-review.js";
 import { AutomaticWorkPage, AutomaticWorkStatus, ThreadPauseAction } from "./automatic-work-ui.js";
 import { BacklogPage } from "./backlog-ui.js";
 import { SearchPage, prepareSearch } from "./search-ui.js";
@@ -796,6 +797,7 @@ function Work({ dossier, refresh, showProposals, discussionId, initialSessionId 
         {conversation && ["collecting", "review_starting", "reviewing"].includes(session.status) && <p className="mt-3 text-sm text-muted-foreground">{session.extractionRepair ? `Refining records from the conversation. Attempt ${session.extractionRepair.attempt} of ${Math.min(2, session.maximumRepairs)}. Proposals will appear here.` : "Saving the conversation outcome. Dossier and knowledge proposals will appear here."}</p>}
         {session.error && <div className="mt-4"><ErrorNotice error={session.error} /></div>}
         {session.review && <div className="mt-4 space-y-2 border-t border-border pt-3">{session.review.criteria.map((c) => <div key={c.index} className="flex items-start gap-2 text-sm"><Icon name={c.passed ? "Check" : "AlertCircle"} className={cn("mt-0.5 size-4 shrink-0", c.passed ? "text-primary" : "text-destructive")} /><div><p>{session.criteria[c.index]}</p><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{c.reason}</p></div></div>)}</div>}
+        {session.extraction && reportedTimeReviewWarning(session.extraction) && <p role="note" className="mt-3 text-sm text-amber-700 dark:text-amber-300">{reportedTimeReviewWarning(session.extraction)} No minutes were added by this review.</p>}
         {session.status === "completed" && <p className="mt-3 text-sm text-muted-foreground">{session.extraction?.rationale ?? "Conversation saved. No new records to add."}</p>}
         {session.status === "awaiting_approval" && <div className="mt-4 flex flex-wrap items-center gap-3"><p className="text-sm">{conversation ? "Dossier and knowledge records are ready." : "Result verified."}</p><Button size="sm" onClick={showProposals}>View proposals</Button></div>}
       </div>
