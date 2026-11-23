@@ -1,3 +1,4 @@
+import { reportedTimeReviewWarning } from "./reported-time-review.js";
 import { AUTOMATION_SCHEMA } from "./automation-contracts.js";
 import { BACKLOG_SCHEMA } from "./backlog-contracts.js";
 import { SEARCH_MIGRATION, SEARCH_MESSAGE_SEQUENCE_MIGRATION, SEARCH_MISSING_THREADS_MIGRATION } from "./search-schema.js";
@@ -377,7 +378,7 @@ export class Repository {
     const cited = new Set(extraction.facts.flatMap((f) => f.citations.map((c) => c.messageRef)));
     const speakers = Object.fromEntries((transcript?.messages ?? []).filter((m) => cited.has(m.ref)).map((m) => [m.ref, m.role]));
     const sources = Object.fromEntries((transcript?.messages ?? []).filter((m) => cited.has(m.ref)).map((m) => [m.ref, m.source ?? { threadId: transcript!.threadId, messageRef: m.ref }]));
-    const value = sessionUpdateSchema.parse({ proposalId, sessionId: session.id, threadId: session.workerThreadId, extraction, ...(session.reportedTimeContext ? { reportedTimeContext: session.reportedTimeContext } : {}), warnings: transcript?.warnings ?? [], speakers, sources });
+    const value = sessionUpdateSchema.parse({ proposalId, sessionId: session.id, threadId: session.workerThreadId, extraction, ...(session.reportedTimeContext ? { reportedTimeContext: session.reportedTimeContext } : {}), warnings: [...(transcript?.warnings ?? []), ...[reportedTimeReviewWarning(extraction)].filter((warning): warning is string => warning !== null)], speakers, sources });
     this.db.prepare("INSERT INTO session_updates VALUES (?,?,?)").run(proposalId, session.id, JSON.stringify(value));
   }
   private applySessionUpdate(proposalId: string) {

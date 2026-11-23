@@ -82,11 +82,18 @@ export const sessionTimeEstimateSchema = z.object({
   workSummary: z.string().trim().min(1).max(500).nullable().optional(),
   minutes: z.number().int().positive().max(525600), reason: z.string().trim().min(1).max(2000), evidenceRefs: refs,
 }).strict();
+export const reportedTimeOmissionSchema = z.object({
+  reasonCode: z.enum(["user_instruction", "already_reported", "other_date", "insufficient_evidence", "no_unreported_work", "scope_unclear"]),
+  reason: z.string().trim().min(1).max(2000),
+  evidenceRefs: z.array(z.string().min(1).max(256)).max(80),
+  instructionScope: z.enum(["current_session", "phase", "standing"]).optional(),
+}).strict();
 export const extractionSchema = z.object({
   rationale: text, facts: z.array(extractedFactSchema).max(30),
   // null is valid when only facts/knowledge changed, or the conversation adds nothing.
   changes: changesSchema.nullable(), knowledge: z.array(knowledgeDraftSchema).max(10),
   reportedTime: sessionTimeEstimateSchema.nullable().optional(),
+  reportedTimeOmission: reportedTimeOmissionSchema.nullable().optional(),
 }).strict();
 export const transcriptSchema = z.object({
   capturedAt: z.string(), threadId: idSchema,
@@ -129,7 +136,7 @@ export const sessionSchema = z.object({
   continuedFrom: idSchema.nullable().default(null),
   closedTaskConversation: z.boolean().optional(),
   // Instructions installed in the worker runtime, not proof of a dossier read.
-  workerContext: z.object({ version: z.literal(1), taskRevision: revisionSchema, sourceRevision: revisionSchema, briefVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional() }).optional(),
+  workerContext: z.object({ version: z.literal(1), taskRevision: revisionSchema, sourceRevision: revisionSchema, briefVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional() }).optional(),
   workerDossierRead: z.object({ taskRevision: revisionSchema, sourceRevision: revisionSchema, readAt: z.iso.datetime() }).optional(),
   acceptedPartProposalIds: z.array(idSchema).max(400).optional(),
   discussionProposalId: idSchema.nullable().default(null),

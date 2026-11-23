@@ -5,6 +5,7 @@ import { fixture } from "./test-support.js";
 import { sessionSchema, type Session } from "./contracts.js";
 import { acceptedWorkerContext, workerContextBrief } from "./worker-context.js";
 import { readDossierPage } from "./dossier-read.js";
+import { instructionScopeGuide } from "./reported-time-review.js";
 import { draftTimingGuide } from "./prompts.js";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -212,7 +213,7 @@ it("upgrades a marker-only runtime even when the accepted version did not change
   f.repo.saveSession({ ...f.repo.session(session.id), workerContext: marker });
   expect(await dispatch(f, session)).toMatchObject({ action: "wait" });
   await refreshed(f, session);
-  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(3);
+  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(4);
   expect(f.repo.session(session.id).workerDossierRead).toBeUndefined();
   expect(f.harness.inspection.sdk.callsTo("threads.send")).toHaveLength(0);
 });
@@ -289,15 +290,16 @@ it("supplies accepted work and source links before the first empty-chat answer w
   expect(instructions).toContain("Check known sources before asking the user to paste them");
 });
 
-it.each([1, 2] as const)("refreshes existing version-%s snapshots with draft timing without losing the conversation", async briefVersion => {
+it.each([1, 2, 3] as const)("refreshes existing version-%s snapshots with draft timing without losing the conversation", async briefVersion => {
   const { f, session } = await setup();
   await f.idle(session.workerThreadId!, "Keep this history.");
   f.repo.saveSession({ ...f.repo.session(session.id), workerContext: { ...acceptedWorkerContext(f.repo, session.taskId), briefVersion } });
   const history = structuredClone(f.conversations.get(session.workerThreadId!));
   expect(await dispatch(f, session)).toMatchObject({ action: "wait" });
   await refreshed(f, session);
-  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(3);
+  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(4);
   expect(brief(f, session.workerThreadId!)).toContain(draftTimingGuide);
+  expect(brief(f, session.workerThreadId!)).toContain(instructionScopeGuide);
   expect(f.conversations.get(session.workerThreadId!)).toEqual(history);
   expect(f.harness.inspection.sdk.callsTo("threads.send")).toHaveLength(0);
 });

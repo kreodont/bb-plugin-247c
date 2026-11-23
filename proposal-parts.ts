@@ -43,6 +43,7 @@ export function pickExtraction(extraction: Extraction, parts: string[], proposal
     .map(([field, change]) => [field, { ...change, evidenceRefs: remap(change!.evidenceRefs) }]));
   return { ...extraction, changes: Object.keys(changes).length ? changes : null,
     ...(extraction.reportedTime !== undefined ? { reportedTime: parts.includes("reportedTime") && extraction.reportedTime ? { ...extraction.reportedTime, evidenceRefs: remap(extraction.reportedTime.evidenceRefs) } : null } : {}),
+    ...(extraction.reportedTimeOmission ? { reportedTimeOmission: { ...extraction.reportedTimeOmission, evidenceRefs: remap(extraction.reportedTimeOmission.evidenceRefs) } } : {}),
     facts: extraction.facts.filter((_, i) => parts.includes(`fact:${i}`)),
     knowledge: extraction.knowledge.filter((_, i) => parts.includes(`knowledge:${i}`)).map(entry => ({ ...entry, evidenceRefs: remap(entry.evidenceRefs) })) };
 }

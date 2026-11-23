@@ -1,3 +1,4 @@
+import { checkReportedTimeReview } from "./reported-time-review.js";
 import { FINISH_PENDING_REF, finishDecisionEvidence } from "./finish-mode.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { extractionSchema, type Dossier, type Extraction, type Session, type Transcript } from "./contracts.js";
@@ -114,7 +115,7 @@ export function reportedTimeEvidence(transcript: Transcript, context: Session["r
     messageRefsByDate: days, undatedMessageRefs };
 }
 
-export function validateExtraction(value: unknown, transcript: Transcript, timeContext?: Session["reportedTimeContext"], taskStatus?: Dossier["task"]["status"], finishMode?: Session["finishMode"]): Extraction {
+export function validateExtraction(value: unknown, transcript: Transcript, timeContext?: Session["reportedTimeContext"], taskStatus?: Dossier["task"]["status"], finishMode?: Session["finishMode"], acceptedFacts: Dossier["facts"] = []): Extraction {
   // Pause never asks for a task-status decision. Remove even a malformed status
   // before schema validation, while preserving validation of all useful output.
   if (finishMode === "pause" && value && typeof value === "object" && !Array.isArray(value)) {
@@ -169,6 +170,7 @@ export function validateExtraction(value: unknown, transcript: Transcript, timeC
   if (extraction.reportedTime && extraction.reportedTime.evidenceRefs.some(ref => !factRefs.has(ref))) {
     throw new PolicyError("The reported-time estimate references a missing conversation fact.");
   }
+  checkReportedTimeReview(extraction, transcript, timeContext, acceptedFacts);
   return extraction;
 }
 
