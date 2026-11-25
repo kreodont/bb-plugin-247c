@@ -1,3 +1,7 @@
+# 0.5.162
+
+Deduplicate new source requests independently of analyst titles. Slack requests use the workspace, channel and exact message ID, preserving identity across timestamp rounding and permalink query parameters. Compare the quoted request passages so separate requests in one message can remain separate. Check saved origins, including accepted and rejected proposals from older versions, and recheck before creating a task. Repeated submissions cannot open a second automatic work chat. Existing-task updates still recognize edited source events. No database migration is required.
+
 # 0.5.156
 
 Retain large Gmail thread responses as individual message records locally instead of downloading every message again. Fetch a message separately only when its returned data is incomplete or cannot fit a bounded record. Preserve full text, source provenance, incremental analysis baselines and partial coverage checks. Locally retained records do not consume network call budgets; export size and receipt counts remain bounded.
