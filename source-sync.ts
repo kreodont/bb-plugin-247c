@@ -62,6 +62,39 @@ function candidateDraft({ taskId, title, rationale, confidence, facts, changes, 
   return { taskId, title, rationale, confidence, facts, changes, ...(discussionEvidenceRefs ? { discussionEvidenceRefs } : {}) };
 }
 
+function eventId(citation: SyncDraft["facts"][number]["citations"][number], stableMessages = false): string {
+  const slack = stableMessages && citation.source === "slack" ? slackPermalink(citation.url) : null;
+  // A new Slack request uses the message ID scoped to workspace and channel.
+  // Existing-task updates retain occurredAt so edits still count as new events.
+  return JSON.stringify(slack
+    ? ["slack", new URL(citation.url).hostname, slack.channel, slack.ts]
+    : [citation.source, citation.messageId, new Date(citation.occurredAt).toISOString()]);
+}
+
+function eventIds(draft: SyncDraft, stableMessages = false): string[] {
+  return draft.facts.flatMap(fact => fact.citations.map(citation => eventId(citation, stableMessages)));
+}
+
+function sourceRequest(draft: SyncDraft) {
+  // A message may contain independent requests. Ground each in the quoted
+  // passage supporting its next step, not the analyst's title or paraphrase.
+  const refs = draft.changes.nextStep?.evidenceRefs ?? [];
+  const steps = draft.facts.filter((fact, index) => fact.kind === "explicit_next_step" && (!refs.length || refs.includes(`fact:${index}`)));
+  const passages = (steps.length ? steps : draft.facts).flatMap(fact => fact.citations.map(citation => ({
+    event: eventId(citation, true), quote: normalize(citation.quote),
+  })));
+  return { events: digest([...new Set(eventIds(draft, true))].sort()), passages };
+}
+
+function sameSourceRequest(a: SyncDraft, b: SyncDraft): boolean {
+  const left = sourceRequest(a), right = sourceRequest(b);
+  // Shared background alone is insufficient. Different-length verbatim
+  // excerpts of the same request are equivalent; disjoint requests are not.
+  const covered = (x: typeof left, y: typeof left) => x.passages.every(p => y.passages.some(q =>
+    p.event === q.event && (p.quote.includes(q.quote) || q.quote.includes(p.quote))));
+  return left.events === right.events && covered(left, right) && covered(right, left);
+}
+
 export function syncRanges(checkpoints: Record<string, string | null>, since: string | null, until: string, initialSince?: Record<string, string | null>): SyncRun["ranges"] {
   if (since && Date.parse(since) >= Date.parse(until)) throw new PolicyError("The start date must precede the check's start time.");
   return Object.fromEntries(SYNC_SOURCES.map((source) => [source, {
@@ -529,16 +562,19 @@ export class SourceSyncStore {
       if (errors.length) throw new PolicyError(`The batch was not saved; previous proposals and the run are preserved. Correct the listed proposals and submit again.
 ${errors.join("\n").slice(0, 16000)}`);
       let duplicates = replayedBatch ? input.suggestions.length : 0;
+      let origins = prepared.some(({ draft }) => !draft.taskId) ? this.newTaskOrigins() : [];
       for (const { draft, dossier, parents, related, previousBatch } of prepared) {
-        const eventIds = (c: SyncDraft) => c.facts.flatMap(f => f.citations.map(q => JSON.stringify([q.source, q.messageId, new Date(q.occurredAt).toISOString()])));
         const incoming = new Set(eventIds(draft));
         if (previousBatch && digest(candidateDraft(previousBatch)) === digest(candidateDraft(draft))) { duplicates++; continue; }
+        if (!draft.taskId && origins.some(c => !parents.some(p => p.id === c.id) && sameSourceRequest(c, draft))) { duplicates++; continue; }
         if (supplement && parents.length) throw new PolicyError("Recovery can only add missing proposals. Existing pending proposals are unchanged.");
-        const identityKey = digest([draft.taskId ?? ["new", normalize(draft.title)], draft.taskId ? dossier.task.revision : null, [...incoming].sort()]);
+        const sourceIdentity = sourceRequest(draft);
+        const identityKey = draft.taskId ? digest([draft.taskId, dossier.task.revision, [...incoming].sort()])
+          : digest(["new", sourceIdentity.events, [...new Set(sourceIdentity.passages.map(p => JSON.stringify(p)))].sort()]);
         const key = parents.length ? digest([identityKey, candidateDraft(draft), parents.map(p => p.id).sort()]) : identityKey;
         if (this.repo.db.prepare("SELECT id FROM source_sync_candidates WHERE fingerprint=?").get(key)) { duplicates++; continue; }
         const known = new Set(related.filter(c => (!previousBatch || c.runId !== id || c.status === "applied" || c.status === "rejected") &&
-          (c.status === "applied" || (draft.taskId ? c.baseRevision === dossier.task.revision : c.taskId === null))).flatMap(eventIds));
+          (c.status === "applied" || (draft.taskId ? c.baseRevision === dossier.task.revision : c.taskId === null))).flatMap(c => eventIds(c)));
         // A previously accepted next step can have omitted its resume action.
         // Recover only that action in the same waiting period, never an older
         // request, a handled action, or a rejected/pending review of this event.
@@ -584,6 +620,7 @@ ${errors.join("\n").slice(0, 16000)}`);
           status: "pending", createdAt: now(), resolvedAt: null, proposalId: null, resultTaskId: null });
         this.repo.db.prepare("INSERT INTO source_sync_candidates VALUES (?,?,?,?,?,?)").run(candidate.id, run.id, candidate.taskId, candidate.status, key, JSON.stringify(candidate));
         for (const parent of parents) this.saveCandidate({ ...parent, status: "superseded", resolvedAt: now() });
+        if (!candidate.taskId) origins = [...origins.filter(c => !parents.some(p => p.id === c.id)), candidate];
         // Preserve recovery behavior for collectors started before merge snapshots.
         if (!request.pendingCandidates) for (const older of related) if (older.status === "pending" && older.baseRevision !== candidate.baseRevision && eventIds(older).every(event => incoming.has(event))) {
           this.saveCandidate({ ...older, status: "superseded", resolvedAt: now() });
@@ -606,6 +643,13 @@ ${errors.join("\n").slice(0, 16000)}`);
     this.repo.db.prepare("UPDATE source_sync_candidates SET status=?,task_id=?,value_json=? WHERE id=?").run(candidate.status, candidate.taskId ?? candidate.resultTaskId, JSON.stringify(candidate), candidate.id);
     return candidate;
   }
+  private newTaskOrigins(): SyncCandidate[] {
+    // Acceptance changes the indexed task_id to resultTaskId. The original
+    // null taskId in the receipt still identifies a new-task request, including
+    // history written before source-based fingerprints were introduced.
+    return (this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE status IN ('pending','applied','rejected') AND json_extract(value_json,'$.taskId') IS NULL").all() as Row[])
+      .map(row => syncCandidateSchema.parse(JSON.parse(String(row.value_json))));
+  }
   accept(id: string, initialPriority?: { urgent: boolean; important: boolean }, automatic = false, finishingSessionId?: string) {
     const result = this.repo.store.transaction(() => {
       const candidate = this.candidate(id);
@@ -615,6 +659,8 @@ ${errors.join("\n").slice(0, 16000)}`);
       let taskId = candidate.taskId;
       if (taskId) this.repo.assertCurrent(taskId, candidate.baseRevision!, false);
       else {
+        const sourceDuplicate = this.newTaskOrigins().find(c => c.status === "applied" && sameSourceRequest(c, candidate));
+        if (sourceDuplicate) throw new ConflictError(`This source request already created task ${sourceDuplicate.resultTaskId}. Reject the duplicate and check again against that task.`);
         const duplicate = this.repo.list(true).tasks.find((task) => normalize(task.title) === normalize(candidate.title));
         if (duplicate) throw new ConflictError("This task was created while the check was running. Reject the duplicate and check again.");
         taskId = this.repo.create({ title: candidate.title, description: "", requestId: candidate.id }).id;

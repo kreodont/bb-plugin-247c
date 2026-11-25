@@ -227,9 +227,19 @@ it("keeps distinct new requests from the same message separate", async () => {
   const f = await setup(), store = new SourceSyncStore(f.repo);
   const run = (await startSourceSync(f)).run, data = await finding(f, run, null, "First request");
   const second = structuredClone(data.input.suggestions[0]); second.title = "Second independent request";
+  // Different titles alone do not establish independent requests. Retain two
+  // actual requests in one source message and cite each supporting passage.
+  const step = "Schedule a review of the quarterly budget.";
+  const call = data.calls.find(c => c.ref === data.citation.callRef)!;
+  call.output += "\n" + step;
+  for (const fact of second.facts) fact.citations = [{ ...data.citation, quote: step }];
+  second.facts[1].text = step;
+  second.changes.nextStep!.value = step;
   data.input.suggestions.push(second);
-  await submitSourceData(f, run, data.input);
+  store.submit(run.id, data.input, data.calls);
   expect(store.pendingCandidates()).toHaveLength(2);
+  for (const candidate of store.pendingCandidates()) store.accept(candidate.id);
+  expect(f.repo.list(true).total).toBe(2);
 });
 
 it("retries an explicit merge after reload and finalizes without replacing its new approval ID again", async () => {
