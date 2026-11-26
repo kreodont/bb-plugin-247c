@@ -27,32 +27,55 @@ export function checkReportedTimeReview(extraction: Extraction, transcript: Tran
   const messages = new Map(transcript.messages.map(message => [message.ref, message]));
   const facts = new Map(extraction.facts.map((fact, index) => [`fact:${index}`, fact]));
   const accepted = new Map(acceptedFacts.map(fact => [fact.id, fact]));
-  for (const ref of omission.evidenceRefs) {
-    if (!facts.has(ref) && !accepted.has(ref)) throw new PolicyError("The reported-time omission references a missing fact.");
+  const known = (ref: string) => facts.has(ref) || accepted.has(ref);
+  if (omission.reasonCode !== "user_instruction") {
+    if ([...omission.evidenceRefs, ...(omission.instructionEvidenceRefs ?? [])].some(ref => !known(ref))) {
+      throw new PolicyError("The reported-time omission references a missing fact.");
+    }
+    return;
   }
-  if (omission.reasonCode !== "user_instruction") return;
-  if (!omission.instructionScope || !omission.evidenceRefs.length) {
-    throw new PolicyError("A user time opt-out needs instructionScope and cited user evidence. Use scope_unclear when applicability is unresolved.");
-  }
-  for (const ref of omission.evidenceRefs) {
+  const clarify = (reason: string) => {
+    // Keep the other review results. Never turn an unsupported opt-out into
+    // either a standing instruction or a positive time estimate.
+    extraction.reportedTimeOmission = { reasonCode: "scope_unclear", reason,
+      evidenceRefs: [...new Set([...omission.evidenceRefs, ...(omission.instructionEvidenceRefs ?? [])].filter(known))] };
+  };
+  const directInstruction = (ref: string) => {
     const fact = facts.get(ref);
     const historical = accepted.get(ref);
     if (fact) {
-      if (!["decision", "user_instruction"].includes(fact.kind) || !fact.citations.every(citation => messages.get(citation.messageRef)?.role === "user")) {
-        throw new PolicyError("A user time opt-out must cite the user's own instruction, not an assistant's interpretation.");
-      }
-      if (omission.instructionScope === "current_session" && fact.citations.some(citation => {
-        const message = messages.get(citation.messageRef)!;
-        return message.source && message.source.threadId !== transcript.threadId;
-      })) throw new PolicyError("An earlier conversation's opt-out is not a current-session instruction. Check its phase or standing scope, or return scope_unclear.");
-    } else if (historical) {
-      // Older paraphrased decisions can be assistant claims. Only the accepted
-      // exact user instruction is eligible, with its scope explicitly reviewed.
-      if (historical.kind !== "user_instruction" || omission.instructionScope === "current_session") {
-        throw new PolicyError("Historical context cannot establish a current-session time opt-out. Cite an accepted user_instruction with supported phase/standing scope, or return scope_unclear.");
-      }
+      return ["decision", "user_instruction"].includes(fact.kind) && fact.citations.length > 0
+        && fact.citations.every(c => messages.get(c.messageRef)?.role === "user")
+        && fact.citations.some(c => fact.text.trim() === c.quote.trim());
     }
+    return historical?.kind === "user_instruction";
+  };
+  // Legacy replies mix context and instructions in evidenceRefs. Select only
+  // already cited, verbatim user facts; never search for a different decision.
+  const instructions = omission.instructionEvidenceRefs ?? omission.evidenceRefs.filter(directInstruction);
+  if (!instructions.length || instructions.some(ref => !directInstruction(ref))) {
+    clarify("The review did not identify a direct user instruction supporting the time opt-out. Confirm whether time should be reported for this work.");
+    return;
   }
+  if ([...omission.evidenceRefs, ...instructions].some(ref => !known(ref))) {
+    clarify("The time opt-out references unavailable evidence. Confirm which instruction applies to this work.");
+    return;
+  }
+  if (!omission.instructionScope) {
+    clarify("The time opt-out does not establish which session or phase it covers. Confirm its scope before reporting time.");
+    return;
+  }
+  if (omission.instructionScope === "current_session" && instructions.some(ref => {
+    const fact = facts.get(ref);
+    return !fact || fact.citations.some(c => {
+      const source = messages.get(c.messageRef)?.source;
+      return source && source.threadId !== transcript.threadId;
+    });
+  })) {
+    clarify("An earlier conversation's instruction does not establish a current-session time opt-out. Confirm whether its phase or standing scope covers this work.");
+    return;
+  }
+  omission.instructionEvidenceRefs = [...new Set(instructions)];
 }
 
 export function reportedTimeReviewWarning(extraction: Extraction): string | null {

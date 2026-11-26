@@ -1,3 +1,7 @@
+# 0.5.163
+
+Separate direct user time opt-outs from supporting context. Recover mixed evidence in older recorder answers. When an instruction or its scope cannot be verified, save the rest of the review with a time clarification warning and no time estimate. Preserve citation validation and evidence links through partial approvals. No database migration is required.
+
 # 0.5.162
 
 Deduplicate new source requests independently of analyst titles. Slack requests use the workspace, channel and exact message ID, preserving identity across timestamp rounding and permalink query parameters. Compare the quoted request passages so separate requests in one message can remain separate. Check saved origins, including accepted and rejected proposals from older versions, and recheck before creating a task. Repeated submissions cannot open a second automatic work chat. Existing-task updates still recognize edited source events. No database migration is required.

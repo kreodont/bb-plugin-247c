@@ -86,6 +86,8 @@ export const reportedTimeOmissionSchema = z.object({
   reasonCode: z.enum(["user_instruction", "already_reported", "other_date", "insufficient_evidence", "no_unreported_work", "scope_unclear"]),
   reason: z.string().trim().min(1).max(2000),
   evidenceRefs: z.array(z.string().min(1).max(256)).max(80),
+  // Direct user instructions are separate from supporting conversation context.
+  instructionEvidenceRefs: z.array(z.string().min(1).max(256)).max(80).optional(),
   instructionScope: z.enum(["current_session", "phase", "standing"]).optional(),
 }).strict();
 export const extractionSchema = z.object({
