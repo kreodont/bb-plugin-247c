@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { connectCalendar, WORK_CALENDAR, sourceError, type SourceConnector } from "./source-connectors.js";
+import { sourceThrownFailure } from "./source-errors.js";
 import { calendarEventSchema, dayDateSchema, DAY_TIME_ZONE, shiftDay, type CalendarEvent, type DayItem } from "./day-contracts.js";
 
 const eventTime = z.object({ dateTime: z.string().optional(), date: z.string().optional(), timeZone: z.string().optional() });
@@ -45,25 +47,27 @@ export function normalizeCalendarEvent(value: unknown, previous?: CalendarEvent,
     title: raw.summary?.slice(0, 1000) || "Meeting", startAt, endAt, status: "confirmed", url: safeUrl(raw.htmlLink),
   });
 }
-async function call(connector: SourceConnector, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+async function retryCalendarRead<T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
-    try { return jsonResult(await connector.call(name, args, signal)); }
+    try { return await read(); }
     catch (error) {
-      if (attempt >= 2 || signal.aborted || !/timeout|timed out|temporar|connection reset|\b(429|502|503|504|-32001)\b/i.test(sourceError(error))) throw error;
-      await new Promise<void>((resolve, reject) => {
-        const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
-        const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, 350 * (attempt + 1));
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
+      const failure = sourceThrownFailure(error);
+      if (attempt >= 2 || signal.aborted || !failure.retryable) throw error;
+      await delay(failure.rateLimited ? 5000 : 1000 * (attempt + 1), undefined, { signal });
     }
   }
+}
+function call(connector: SourceConnector, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  return retryCalendarRead(async () => jsonResult(await connector.call(name, args, signal)), signal);
 }
 export async function readCalendar(input: { from: string; through: string; known: DayItem[]; signal: AbortSignal; calendarId?: string; timeZone?: string }, connect = connectCalendar) {
   const calendarId = input.calendarId ?? WORK_CALENDAR;
   const from = dayDateSchema.parse(input.from), through = dayDateSchema.parse(input.through);
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(90000)]);
-  const connector = await connect(signal);
+  // A failed setup closes its partial MCP session. Retry with a fresh session,
+  // within the same overall deadline, before reading or importing any meetings.
+  const connector = await retryCalendarRead(() => connect(signal), signal);
   const events = new Map<string, CalendarEvent>();
   let readCount = 0;
   const known = new Map(input.known.filter(i => i.calendar?.calendarId === calendarId).map(i => [i.calendar!.eventId, i.calendar!]));
