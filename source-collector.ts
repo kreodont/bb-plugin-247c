@@ -9,6 +9,7 @@ import type { SourceCall, SourceResponsePart } from "./source-sync.js";
 import { connectSources, sourceError, type SourceConnections, type SourceReady } from "./source-connectors.js";
 import { SourceBudget } from "./source-budget.js";
 import { GmailQuotaGate, GMAIL_QUOTA_COOLDOWN_MS } from "./source-gmail-quota.js";
+import { gmailResultEstimate, gmailSearchBefore, gmailSearchRange } from "./source-gmail-search.js";
 import type { ConnectionAttempt } from "./source-diagnostics.js";
 import { sourceResponseFailure, sourceThrownFailure } from "./source-errors.js";
 import { missingSlackThread, readableSlackChannel, normalizeMissingSlackReport } from "./source-slack-missing.js";
@@ -332,9 +333,22 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
   }
   async function pages(source: SyncSource, tool: string, args: Json, take: (data: Json) => number, tokenName: string, limit: number, full = false): Promise<boolean> {
     const tokens = new Set<string>();
+    const gmailIds = new Set<string>();
     for (let page = 0; page < 100; page++) {
       const data = await call(source, tool, args, full); if (!data) return false;
-      const n = take(data), state = pageState(data, n, limit);
+      const n = take(data);
+      const state = pageState(data, n, limit);
+      if (source === "gmail" && tool === "search_threads") {
+        for (const thread of Array.isArray(data.threads) ? data.threads : []) if (typeof thread?.id === "string") gmailIds.add(thread.id);
+        const estimate = gmailResultEstimate(data.resultCountEstimate);
+        if (!state.token && estimate !== undefined) {
+          if (estimate > gmailIds.size) {
+            error(source, `${tool}: pagination is incomplete; the connector returned ${gmailIds.size} unique threads, estimated at least ${estimate}, and supplied no nextPageToken. The unchecked interval is preserved.`);
+            return false;
+          }
+          // The estimate is a lower bound, not proof that a full page is final.
+        }
+      }
       if (state.complete) return true;
       if (!state.token || tokens.has(state.token)) { error(source, `${tool}: the end of pagination was not confirmed.`); return false; }
       tokens.add(state.token); args = { ...args, [tokenName]: state.token };
@@ -350,11 +364,11 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
     }, "pageToken", 50);
   }
   async function gmail() {
-    const since = Math.floor(Date.parse(run.ranges.gmail.since) / 1000 - 300), until = Math.floor(Date.parse(run.until) / 1000 + 1);
-    await Promise.all([gmailSearch(`is:unread in:inbox after:${since} before:${until}`), gmailSearch(`after:${since} before:${until} ${config.mailFilters}`)]);
+    const range = gmailSearchRange(run.ranges.gmail.since, run.until);
+    await Promise.all([gmailSearch(`is:unread in:inbox ${range}`), gmailSearch(`${range} ${config.mailFilters}`)]);
     // Stable task keys also find conversations whose dossier has no source URL.
     const keys = [...new Set(JSON.stringify(dossiers.filter(d => isLiveTask(d.task.status))).match(/\b(?:[A-Z][A-Z0-9]*-\d+|SO\d{5,}|E\d{6,}|Q-\d+)\b/g) ?? [])];
-    for (let i = 0; i < keys.length; i += 25) await gmailSearch(`after:${since} before:${until} {${keys.slice(i, i + 25).join(" ")}}`);
+    for (let i = 0; i < keys.length; i += 25) await gmailSearch(`${range} {${keys.slice(i, i + 25).map(key => JSON.stringify(key)).join(" ")}}`);
     await readGmail();
   }
   async function readGmail() {
@@ -384,10 +398,10 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
   }
   async function readPullRequestContext() {
     const urls = [...pendingPullRequests].filter(url => !searchedPullRequests.has(url));
-    const until = Math.floor(Date.parse(run.until) / 1000 + 1);
+    const before = gmailSearchBefore(run.until);
     await pool(urls, async url => {
       searchedPullRequests.add(url);
-      await gmailSearch(`"${url}" before:${until}`);
+      await gmailSearch(`"${url}" ${before}`);
     }, 3);
   }
   async function slack() {

@@ -53,7 +53,7 @@ it.each([false, true])("looks up an unlinked Slack PR in older full email thread
     expect(contextSearches).toHaveLength(known ? 0 : 1);
     expect(reads).toBe(known ? 0 : 1);
     if (!known) {
-      expect(contextSearches[0]).toBe(`"${url}" before:1789041601`);
+      expect(contextSearches[0]).toBe(`"${url}" before:2026/09/11`);
       expect(bundle.documents.find(d => d.source === "gmail")?.content).toContain("APP-71");
       expect(bundle.documents.find(d => d.source === "gmail")?.content).not.toContain("Future progress");
       expect(issues.sort()).toEqual(["APP-70", "APP-71"]);
