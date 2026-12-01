@@ -26,3 +26,28 @@ export function coverageHealth(base: UpdaterHealthState): UpdaterHealthState | n
     // Analysis successes must neither dismiss nor repeatedly reopen this incident.
     incidentId: `coverage/${stale ? "stale" : "partial"}/${rows.map(row => `${row.source}:${row.fullyCheckedThrough ?? row.since}`).sort().join("/")}` };
 }
+
+// Older external collectors report gap reasons as text. Recognize only their
+// exact boundary-deferral messages; unknown or mixed gaps keep the warning.
+export function isRoutineCoverageDeferral(data: UpdaterHealthState | null): boolean {
+  if (!data || data.status !== "partial" || data.calendarAlert || data.attentionBatches
+    || !data.incidentId?.startsWith("coverage/partial/")
+    || (!data.running && data.nextRunAt === null)
+    || data.sourceCoverage?.some(row => row.status === "unavailable")) return false;
+  const rows = incompleteCoverage(data.sourceCoverage);
+  return rows.length > 0 && rows.every(row => {
+    if (!row.gaps.length || row.budgetPause
+      || Date.parse(row.collectedAt) - Date.parse(row.fullyCheckedThrough ?? row.since) >= 24 * 60 * 60_000) return false;
+    if (row.source === "clickup") return row.gaps.every(gap =>
+      /^Task [a-zA-Z0-9_-]+: updated after the collection boundary; deferred to the next run\.$/.test(gap));
+    if (row.source !== "teams" || !row.chatScan || row.chatScan.checked !== row.chatScan.available) return false;
+    const messages = new Set<string>();
+    for (const gap of row.gaps) {
+      const message = /^Teams message (\d+): changed after this collection boundary; retained for the next run while other messages continue\.$/.exec(gap);
+      if (message) { messages.add(message[1]); continue; }
+      const queued = /^(\d+) messages are queued for full reading\.$/.exec(gap);
+      if (!queued || Number(queued[1]) !== row.chatScan.pendingMessages) return false;
+    }
+    return messages.size > 0 && messages.size === row.chatScan.pendingMessages;
+  });
+}
