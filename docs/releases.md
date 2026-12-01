@@ -1,3 +1,7 @@
+# 0.5.164
+
+Hide the sidebar warning when recent source changes are deferred to the next collection. Keep collection details visible and retain warnings for other gaps, stale coverage and failed checks. No database migration is required.
+
 # 0.5.163
 
 Separate direct user time opt-outs from supporting context. Recover mixed evidence in older recorder answers. When an instruction or its scope cannot be verified, save the rest of the review with a time clarification warning and no time estimate. Preserve citation validation and evidence links through partial approvals. No database migration is required.

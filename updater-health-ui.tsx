@@ -5,7 +5,7 @@ import type { rpcContract } from "./contracts.js";
 import type { UpdaterHealthState } from "./updater-health-contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
-import { coverageDetail, incompleteCoverage } from "./source-coverage-health.js";
+import { coverageDetail, incompleteCoverage, isRoutineCoverageDeferral } from "./source-coverage-health.js";
 
 export function useUpdaterHealth() {
   const rpc = useRpc<typeof rpcContract>();
@@ -95,6 +95,7 @@ export function UpdaterHealthBadge() {
   const { data, error } = useUpdaterHealth();
   const navigate = useBbNavigate();
   if (!error && (!data?.alert || (isAdvisory(data) && data.status !== "partial"))) return null;
+  if (!error && isRoutineCoverageDeferral(data)) return null;
   const label = error ? "Source updater status unavailable" : data!.title;
   return <button type="button" data-c247-updater-shortcut="" aria-label={label} title={`${label}. Open update status`}
     className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-bold text-white ${!error && data?.status === "partial" && !data.calendarAlert ? "bg-amber-600" : "bg-destructive"}`}

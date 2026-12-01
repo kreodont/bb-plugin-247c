@@ -270,3 +270,19 @@ it.each([
   expect(banner.className).toContain("border-destructive");
   expect(slot.getByRole("button", { name: state.title }).textContent).toBe("!");
 });
+
+it("hides only the sidebar warning for routine boundary deferrals while retaining collection details", async () => {
+  const { UpdaterHealthBadge } = await import("./updater-health-ui.js");
+  const row = { source: "clickup" as const, status: "partial" as const,
+    collectedAt: "2026-12-01T08:00:00Z", since: "2026-12-01T07:12:00Z", fullyCheckedThrough: "2026-12-01T07:17:00Z",
+    savedRecords: 1, gaps: ["Task example: updated after the collection boundary; deferred to the next run."] };
+  let state = coverageHealth({ ...warning, nextRunAt: 1, sourceCoverage: [row] })!;
+  const slot = renderSlot({ component: () => <><UpdaterHealthBanner /><UpdaterHealthBadge /></> }, {},
+    { rpc: { updaterHealth: () => state } }); mounts.push(slot);
+  await slot.findByRole("status", { name: "Source updater status" });
+  expect(slot.queryByRole("button", { name: state.title })).toBeNull();
+  expect(slot.getByText(/updated after the collection boundary/)).toBeTruthy();
+  state = coverageHealth({ ...warning, nextRunAt: 1, sourceCoverage: [{ ...row, gaps: [...row.gaps, "Task other: access denied."] }] })!;
+  await slot.behavior.emitRealtime("updater-health-changed", {});
+  expect((await slot.findByRole("button", { name: state.title })).textContent).toBe("!");
+});
