@@ -1,3 +1,7 @@
+# 0.5.167
+
+Use the Gmail connector's supported calendar-date search syntax for incremental collection and pull-request context. Cover timezone boundaries conservatively, preserve the exact message cutoff during full reads, and quote task identifiers. Detect missing pagination when the connector reports more results than it returned, including short or empty pages; a count estimate alone never proves that a full page is final. Incomplete searches preserve the previous checkpoint. No database migration is required.
+
 # 0.5.165
 
 Retry temporary network failures during calendar connection setup and meeting reads, including `fetch failed`. Limit each operation to three attempts within the existing overall deadline, stop promptly on cancellation, and preserve previous meetings and manual time when a check fails. Keep access errors visible without retrying them. Distinguish the overall source check from calendar retry progress in the warning. No database migration is required.
