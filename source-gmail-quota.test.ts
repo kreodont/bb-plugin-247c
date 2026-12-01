@@ -69,7 +69,7 @@ it("recovers the exact Gmail quota error without blocking other sources or consu
   await vi.advanceTimersByTimeAsync(1000);
   const bundle = await result;
   expect(bundle.reports.every(r => r.status === "complete")).toBe(true);
-  expect(sent.filter(c => c.source === "gmail")).toHaveLength(3);
+  expect(sent.filter(c => c.source === "gmail")).toHaveLength(7); // Six daily searches and one quota retry.
   expect(bundle.calls.some(c => c.output.includes("Quota exceeded"))).toBe(false);
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -89,7 +89,7 @@ it("stops remaining Gmail reads after bounded quota retries and preserves partia
   const result = collectSources(run(), [], { connect: async () => connections });
   await vi.runAllTimersAsync();
   const bundle = await result;
-  expect(searches).toBe(2);
+  expect(searches).toBe(6); // Three conservative calendar days, two queries each.
   expect(reads).toBe(4);
   expect(bundle.reports[0]).toMatchObject({ status: "partial", paginationComplete: false, linkedTasksChecked: false });
   expect(bundle.reports[0].detail).toContain("remaining reads are deferred");

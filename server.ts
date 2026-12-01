@@ -34,7 +34,7 @@ import { z } from "zod";
 import { compatibleMigrations } from "./migration-compatibility.js";
 import { CORE_SCHEMA } from "./core/schema.js";
 import { PolicyError } from "./core/errors.js";
-import { rpcContract, draftSchema, idSchema, providerIdSchema, resultSchema, syncSubmitToolSchema, type SettingsView } from "./contracts.js";
+import { rpcContract, draftSchema, idSchema, providerIdSchema, resultSchema, sourceSinceSchema, syncSubmitToolSchema, type SettingsView } from "./contracts.js";
 import { proposalRefreshPreview, refreshProposal } from "./proposal-refresh.js";
 import { ACTIVE, EXTRA_SCHEMA, Repository } from "./repository.js";
 import { SessionRuntime } from "./runtime.js";
@@ -316,12 +316,12 @@ export default async function plugin(bb: BbPluginApi) {
     execute() { const { candidates: _candidates, ...state } = sync.store.state(); return boundedJson(state); },
   });
   bb.agents.registerTool({
-    name: "c247_sync_start", description: "Start a 247C source update check only on user request, with their chosen provider and model. Uses the configured Thread project and its default folder, or this thread's project/workspace when unset. since=null resumes each source's last complete checkpoint (first run: last 24 hours); explicit since is an ISO timestamp with timezone. Creates a collector chat, never applies task changes. Human review is in the Updates panel. Use the native panel composer when model/account choice is needed.",
-    parameters: z.object({ requestId: z.uuid(), since: z.iso.datetime({ offset: true }).nullable().default(null), providerId: providerIdSchema, model: z.string().min(1).max(200), reasoningLevel: z.enum(["low", "medium", "high", "xhigh", "max", "none", "ultra", "ultracode"]).default("medium") }).strict(),
+    name: "c247_sync_start", description: "Start a 247C source update check only on user request, with their chosen provider and model. Uses the configured Thread project and its default folder, or this thread's project/workspace when unset. since=null resumes each source's last complete checkpoint (first run: last 24 hours); explicit since is an ISO timestamp with timezone. Optional sourceSince overrides the start for individual sources (gmail, slack, jira), for example to recover Gmail while other sources resume normally. Creates a collector chat, never applies task changes. Human review is in the Updates panel. Use the native panel composer when model/account choice is needed.",
+    parameters: z.object({ requestId: z.uuid(), since: z.iso.datetime({ offset: true }).nullable().default(null), sourceSince: sourceSinceSchema.optional(), providerId: providerIdSchema, model: z.string().min(1).max(200), reasoningLevel: z.enum(["low", "medium", "high", "xhigh", "max", "none", "ultra", "ultracode"]).default("medium") }).strict(),
     async execute(input, ctx) {
       independentCaller(ctx.threadId);
       const caller = await bb.sdk.threads.get({ threadId: ctx.threadId });
-      return boundedJson(await sync.start({ requestId: input.requestId, since: input.since, request: {
+      return boundedJson(await sync.start({ requestId: input.requestId, since: input.since, sourceSince: input.sourceSince, request: {
         projectId: ctx.projectId, providerId: input.providerId, model: input.model, reasoningLevel: input.reasoningLevel,
         permissionMode: "accept-edits", executionInputSources: { providerId: "explicit", model: "explicit", reasoningLevel: "explicit", permissionMode: "explicit" },
         environment: caller.environmentId ? { type: "reuse", environmentId: caller.environmentId } : { type: "project-default" },

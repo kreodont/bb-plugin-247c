@@ -9,7 +9,7 @@ import type { SourceCall, SourceResponsePart } from "./source-sync.js";
 import { connectSources, sourceError, type SourceConnections, type SourceReady } from "./source-connectors.js";
 import { SourceBudget } from "./source-budget.js";
 import { GmailQuotaGate, GMAIL_QUOTA_COOLDOWN_MS } from "./source-gmail-quota.js";
-import { gmailResultEstimate, gmailSearchBefore, gmailSearchRange } from "./source-gmail-search.js";
+import { gmailResultEstimate, gmailSearchBefore, gmailSearchRanges } from "./source-gmail-search.js";
 import type { ConnectionAttempt } from "./source-diagnostics.js";
 import { sourceResponseFailure, sourceThrownFailure } from "./source-errors.js";
 import { missingSlackThread, readableSlackChannel, normalizeMissingSlackReport } from "./source-slack-missing.js";
@@ -364,11 +364,16 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
     }, "pageToken", 50);
   }
   async function gmail() {
-    const range = gmailSearchRange(run.ranges.gmail.since, run.until);
-    await Promise.all([gmailSearch(`is:unread in:inbox ${range}`), gmailSearch(`${range} ${config.mailFilters}`)]);
     // Stable task keys also find conversations whose dossier has no source URL.
     const keys = [...new Set(JSON.stringify(dossiers.filter(d => isLiveTask(d.task.status))).match(/\b(?:[A-Z][A-Z0-9]*-\d+|SO\d{5,}|E\d{6,}|Q-\d+)\b/g) ?? [])];
-    for (let i = 0; i < keys.length; i += 25) await gmailSearch(`${range} {${keys.slice(i, i + 25).map(key => JSON.stringify(key)).join(" ")}}`);
+    for (const range of gmailSearchRanges(run.ranges.gmail.since, run.until)) {
+      if (budgets.gmail.signal.aborted || gmailQuota.isStopped || count.gmail >= Math.min(options.maxCalls ?? 600, 1000) || bytes.gmail > 28 * 1024 * 1024) {
+        error("gmail", "Gmail search limits were reached before all calendar days were checked; the unchecked interval is preserved.");
+        break;
+      }
+      await Promise.all([gmailSearch(`is:unread in:inbox ${range}`), gmailSearch(`${range} ${config.mailFilters}`)]);
+      for (let i = 0; i < keys.length; i += 25) await gmailSearch(`${range} {${keys.slice(i, i + 25).map(key => JSON.stringify(key)).join(" ")}}`);
+    }
     await readGmail();
   }
   async function readGmail() {
