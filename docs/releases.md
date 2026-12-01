@@ -1,3 +1,7 @@
+# 0.5.165
+
+Retry temporary network failures during calendar connection setup and meeting reads, including `fetch failed`. Limit each operation to three attempts within the existing overall deadline, stop promptly on cancellation, and preserve previous meetings and manual time when a check fails. Keep access errors visible without retrying them. Distinguish the overall source check from calendar retry progress in the warning. No database migration is required.
+
 # 0.5.164
 
 Hide the sidebar warning when recent source changes are deferred to the next collection. Keep collection details visible and retain warnings for other gaps, stale coverage and failed checks. No database migration is required.

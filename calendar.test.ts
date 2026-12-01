@@ -19,6 +19,68 @@ function connection(answer: (name: string, args: Record<string, unknown>) => unk
 const input = () => ({ from: "2026-09-07", through: "2026-09-17", known: [], timeZone: "Europe/Athens", signal: new AbortController().signal });
 async function setup() { const f = await fixture(); hosts.push(f); return { f, days: new DayPlanning(f.repo, () => new Date("2026-09-12T00:00:00Z")) }; }
 
+it("retries a transient calendar connection failure before importing meetings", async () => {
+  const c = connection(name => name === "list_calendars" ? { calendars: [{ id: WORK_CALENDAR }] } : { events: [event()] });
+  const connect = vi.fn(c.connect).mockRejectedValueOnce(new TypeError("fetch failed"));
+  expect((await readCalendar(input(), connect)).events).toHaveLength(1);
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(c.close).toHaveBeenCalledOnce();
+});
+
+it.each(["list_calendars", "list_events", "get_event"])("retries fetch failures during %s without losing meetings", async failedTool => {
+  const { days } = await setup();
+  days.mergeCalendar([normalizeCalendarEvent(event("known"))!]);
+  let failed = false;
+  const c = connection(name => {
+    if (name === failedTool && !failed) { failed = true; throw new TypeError("fetch failed"); }
+    if (name === "list_calendars") return { calendars: [{ id: WORK_CALENDAR }] };
+    if (name === "list_events") return { events: [event("new")] };
+    return event("known");
+  });
+  expect((await readCalendar({ ...input(), known: days.calendarItems() }, c.connect)).events).toHaveLength(2);
+  expect(c.call.mock.calls.filter(([name]) => name === failedTool)).toHaveLength(2);
+  expect(c.close).toHaveBeenCalledOnce();
+});
+
+it("stops after three failed reads and preserves previous meetings and manual time", async () => {
+  const { days } = await setup();
+  days.mergeCalendar([normalizeCalendarEvent(event())!]);
+  const item = days.calendarItems()[0];
+  days.edit({ id: item.id, revision: item.revision, reportedMinutes: 25, requestId: randomUUID() });
+  const before = days.calendarItems();
+  const c = connection(name => {
+    if (name === "list_calendars") return { calendars: [{ id: WORK_CALENDAR }] };
+    throw new TypeError("fetch failed");
+  });
+  const runtime = new CalendarRuntime(days, async () => true, data => readCalendar(data, c.connect));
+  await runtime.start("2026-09-10"); await runtime.settled();
+  expect(c.call.mock.calls.filter(([name]) => name === "list_events")).toHaveLength(3);
+  expect(days.calendarState()).toMatchObject({ status: "error", lastError: "fetch failed" });
+  expect(days.calendarItems()).toEqual(before);
+  expect(c.close).toHaveBeenCalledOnce();
+});
+
+it("does not retry permanent calendar access failures", async () => {
+  const connect = vi.fn(async () => { throw new Error("Calendar catalog: HTTP 401"); });
+  await expect(readCalendar(input(), connect)).rejects.toThrow("HTTP 401");
+  expect(connect).toHaveBeenCalledOnce();
+  const c = connection(() => { throw new Error("HTTP 403 permission denied"); });
+  await expect(readCalendar(input(), c.connect)).rejects.toThrow("HTTP 403");
+  expect(c.call).toHaveBeenCalledOnce();
+  expect(c.close).toHaveBeenCalledOnce();
+});
+
+it("cancels the retry wait without opening another calendar connection", async () => {
+  const controller = new AbortController();
+  const connect = vi.fn(async () => { throw new TypeError("fetch failed"); });
+  const result = readCalendar({ ...input(), signal: controller.signal }, connect);
+  const rejected = expect(result).rejects.toThrow(/abort/i);
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  controller.abort();
+  await rejected;
+  expect(connect).toHaveBeenCalledOnce();
+});
+
 it("reads every calendar page, deduplicates occurrences, and assigns the local meeting date", async () => {
   const { days } = await setup();
   const recurring = event("second", { originalStartTime: { dateTime: "2026-09-11T23:30:00+03:00" }, recurringEventId: "series" });

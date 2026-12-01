@@ -29,6 +29,22 @@ it("shows calendar failures in the banner, sidebar and notification even with no
   expect(overlay.getByRole("button", { name: "Open calendar" })).toBeTruthy();
 });
 
+it("distinguishes source activity from a calendar retry and removes the warning after recovery", async () => {
+  const source = { ...emptyUpdaterHealth(0), configured: true, running: true };
+  let state = withCalendarHealth(source, { status: "error", startedAt: "2026-11-05T15:00:00Z",
+    completedAt: "2026-11-05T14:02:00Z", message: "fetch failed", lastError: "fetch failed", events: 24, from: "2026-11-02", through: "2026-11-12" }, true);
+  const slot = renderSlot({ component: UpdaterHealthBanner }, {}, { rpc: { updaterHealth: () => state } }); mounts.push(slot);
+  await slot.findByText("The overall source check is running. Calendar status is shown above.");
+  expect(slot.queryByText(/Retry in progress/)).toBeNull();
+  expect(slot.queryByText(/A new check is running/)).toBeNull();
+  state = withCalendarHealth(source, { ...state.calendar!, status: "running" }, true);
+  await slot.behavior.emitRealtime("desk-changed", {});
+  await slot.findByText(/Retry in progress/);
+  state = withCalendarHealth(source, { ...state.calendar!, status: "complete", message: null, lastError: null, errorSince: null }, true);
+  await slot.behavior.emitRealtime("desk-changed", {});
+  await waitFor(() => expect(slot.queryByRole("alert")).toBeNull());
+});
+
 let app: CapturedPluginApp;
 const mounts: RenderedSlot[] = [];
 beforeAll(async () => { app = await loadPluginApp(() => import("./app.js")); }, 60000);

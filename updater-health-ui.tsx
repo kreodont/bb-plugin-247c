@@ -41,7 +41,7 @@ function HealthDetails({ data }: { data: UpdaterHealthState }) {
     {gaps.length > 0 && !data.incidentId?.startsWith("coverage/") && <p className="mt-2 whitespace-pre-wrap break-words text-sm">{coverageDetail(gaps, data.timeZone)}</p>}
     {data.calendarAlert && data.calendar && <div className="mt-2 rounded border border-destructive/30 p-2" aria-label="Calendar sync error"><p className="font-medium">Calendar sync failed</p><p className="text-sm whitespace-pre-wrap break-words">{data.calendar.lastError ?? data.calendar.message}</p><p className="mt-1 text-xs">Last successful calendar sync: {timestamp(data.calendar.completedAt ? Date.parse(data.calendar.completedAt) : null, data.timeZone)} · {data.timeZone}</p>{data.calendar.status === "running" && <p className="text-xs">Retry in progress. This warning remains until the calendar is updated successfully.</p>}</div>}
     <p className="mt-2 text-xs text-muted-foreground">Last successful run: {timestamp(data.lastSuccessAt, data.timeZone)} · {data.timeZone}</p>
-    {data.running && <p className="mt-1 text-sm">{data.status === "waiting" ? "A check is running. Saved records will be analyzed in batches." : "A new check is running. This warning remains until recovery is confirmed."}</p>}
+    {data.running && <p className="mt-1 text-sm">{data.calendarAlert ? "The overall source check is running. Calendar status is shown above." : data.status === "waiting" ? "A check is running. Saved records will be analyzed in batches." : "A new check is running. This warning remains until recovery is confirmed."}</p>}
     {data.pendingRecords > 0 && <p className="mt-1 text-sm">Records awaiting analysis: {data.pendingRecords}</p>}
   </>;
 }
