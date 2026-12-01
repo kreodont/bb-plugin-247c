@@ -12,8 +12,10 @@ import { establishSourceConnection } from "./source-connection.js";
 import { sourceError } from "./source-error-text.js";
 import { poolAccessToken } from "./source-pool-auth.js";
 import { sourceThrownFailure } from "./source-errors.js";
+import { loadSourceCatalog, type SourceCatalogEntry } from "./source-catalog.js";
 import { connectionFetch, connectionFailure, type ConnectionAttempt, type ConnectionHttp } from "./source-diagnostics.js";
 export { sourceError } from "./source-error-text.js";
+export type { SourceCatalogEntry } from "./source-catalog.js";
 
 const execute = promisify(execFile);
 export const READ_TOOLS: Record<SyncSource, readonly string[]> = {
@@ -30,7 +32,6 @@ export type SourceConnections = Record<SyncSource, SourceConnector | { error: st
 export type SourceReady = (source: SyncSource, connection: SourceConnections[SyncSource]) => void;
 export const WORK_CALENDAR = "primary";
 
-export type SourceCatalogEntry = { id: string; display_name: string; eligible?: boolean; eligibility_reason?: string };
 const SOURCE_CONNECTOR_NAMES: Record<SyncSource, readonly string[]> = {
   gmail: ["Gmail"], slack: ["Slack"], jira: ["Atlassian", "Atlassian MCP"],
 };
@@ -88,13 +89,11 @@ export async function connectSources(signal: AbortSignal, config: SourceConfig =
   const unavailable = (error: unknown): SourceConnections => Object.fromEntries(["gmail", "slack", "jira"].map(s => [s, { error: sourceError(error) }])) as SourceConnections;
   let token: string;
   let catalog: SourceCatalogEntry[];
-  let phase: ConnectionAttempt["stage"] = "authentication";
-  let startedAt = new Date().toISOString(), started = performance.now();
-  const http: ConnectionHttp[] = [];
+  const startedAt = new Date().toISOString(), started = performance.now();
   const sharedReport = (cause?: unknown) => {
     const failure = cause === undefined ? null : sourceThrownFailure(cause);
-    onAttempt?.({ source: "shared", attempt: 1, startedAt, elapsedMs: Math.round(performance.now() - started), stage: phase,
-      outcome: signal.aborted ? "cancelled" : failure ? "failed" : "connected", http: http.map(h => ({ ...h })),
+    onAttempt?.({ source: "shared", attempt: 1, startedAt, elapsedMs: Math.round(performance.now() - started), stage: "authentication",
+      outcome: signal.aborted ? "cancelled" : failure ? "failed" : "connected", http: [],
       rateLimited: failure?.rateLimited ?? false, retryable: failure?.retryable ?? false, ...(failure?.status ? { status: failure.status } : {}),
       ...(failure ? { failure: connectionFailure(failure) } : {}),
     });
@@ -103,17 +102,9 @@ export async function connectSources(signal: AbortSignal, config: SourceConfig =
     if (!config.expectedEmail) throw new Error("Set expectedEmail in the sources setting before connecting sources.");
     token = await accessToken(config, signal);
     sharedReport();
-    phase = "catalog"; startedAt = new Date().toISOString(); started = performance.now();
-    const response = await connectionFetch(() => phase, event => { if (http.length < 32) http.push(event); })("https://api.anthropic.com/v1/mcp_servers?limit=1000", {
-      headers: { Authorization: `Bearer ${token}`, "anthropic-version": "2023-06-01", "anthropic-beta": "mcp-servers-2025-12-04" },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]), redirect: "error",
-    });
-    if (!response.ok) throw new Error(`Connector catalog: HTTP ${response.status}. Check the configured Claude login.`);
-    const data = await response.json() as { data?: typeof catalog };
-    if (!Array.isArray(data.data)) throw new Error("The connector catalog returned an unrecognized format.");
-    catalog = data.data;
-    sharedReport();
   } catch (error) { sharedReport(error); return unavailable(error); }
+  try { catalog = await loadSourceCatalog(token, signal, onAttempt); }
+  catch (error) { return unavailable(error); }
   return Object.fromEntries(await Promise.all((Object.keys(SOURCE_CONNECTOR_NAMES) as SyncSource[]).map(async source => {
     const ready = (connection: SourceConnections[SyncSource]) => { onReady?.(source, connection); return [source, connection] as const; };
     const server = selectSourceConnector(catalog, source);

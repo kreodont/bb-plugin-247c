@@ -58,6 +58,24 @@ it("accepts known Jira aliases, prefers the existing connector and skips ineligi
   expect(selectSourceConnector([current], "gmail")).toBeUndefined();
 });
 
+it("continues source setup after a transient catalog failure", async () => {
+  const request = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("fetch failed"))
+    .mockImplementation(async url => new Response(String(url).includes("mcp_servers")
+      ? JSON.stringify({ data: [{ id: "mcpsrv_gmail", display_name: "Gmail" }] }) : "{}"));
+  vi.stubGlobal("fetch", request);
+  const config = parseSourceConfig(JSON.stringify({ expectedEmail: "work@example.com", accountPool: {
+    pluginId: "example-pool", accountId: "11111111-1111-4111-8111-111111111111", organizationUuid: "22222222-2222-4222-8222-222222222222",
+  } }));
+  const attempts: ConnectionAttempt[] = [];
+  const connections = await connectSources(new AbortController().signal, config, undefined, a => attempts.push(a));
+  expect("error" in connections.gmail).toBe(false);
+  expect(attempts.filter(a => a.stage === "authentication")).toHaveLength(1);
+  expect(attempts.filter(a => a.stage === "catalog")).toMatchObject([
+    { attempt: 1, outcome: "failed" }, { attempt: 2, outcome: "connected" },
+  ]);
+  if (!("error" in connections.gmail)) await connections.gmail.close();
+});
+
 it("connects Atlassian MCP and keeps the read-only site guard", async () => {
   mock.jiraFails = false;
   mock.jiraModern = true;

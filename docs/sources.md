@@ -138,7 +138,12 @@ with up to 600 operations and a 32 MiB receipt ceiling. Concurrent reads share
 that source's clock. Connection setup and idle waits for links from other
 sources do not consume it. The existing 45-second setup budget and two-attempt
 limit apply separately to each connector. Shared account authentication and
-catalog discovery still precede those connections.
+catalog discovery still precede those connections. Catalog requests make at most
+three attempts for temporary network errors, timeouts, HTTP 429 or HTTP 502–504,
+waiting one second before the second attempt and two seconds before the third.
+Each request has a fresh 20-second timeout, and every attempt is recorded in
+Check history. Cancellation, permanent access errors and invalid responses stop
+immediately without further attempts.
 
 Gmail requests are paced together at a conservative 4,800 quota units per minute,
 below Google's published 6,000-unit default. Searches reserve 10 units, message
