@@ -2,13 +2,31 @@ import { afterEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import { fixture } from "./test-support.js";
-import { syncCandidateSchema, syncRunSchema, syncSubmitSchema } from "./contracts.js";
+import { syncCandidateSchema, syncRunSchema, syncStartSchema, syncSubmitSchema } from "./contracts.js";
 import { SourceSyncStore, callSource, readSourceCalls, requiredSourceReads, syncRanges, validateSyncReports } from "./source-sync.js";
 import { connectorCall, reportsFor, sourceData, startSourceSync, submitSourceData } from "./source-sync-test-support.js";
 
 const hosts: Awaited<ReturnType<typeof fixture>>[] = [];
 async function setup() { const f = await fixture(); hosts.push(f); return f; }
 afterEach(async () => { for (const f of hosts.splice(0)) await f.harness.lifecycle.dispose(); vi.useRealTimers(); });
+
+it("persists a Gmail-only recovery range without moving other source starts or accepting future dates", async () => {
+  const f = await setup(), store = new SourceSyncStore(f.repo);
+  const input = syncStartSchema.parse({ requestId: randomUUID(), since: null, sourceSince: { gmail: "2026-01-20T00:00:00+02:00" }, request: f.startInput("unused", 0).request });
+  const run = store.insert(input);
+  expect(store.request(run.id).input?.sourceSince).toEqual(input.sourceSince);
+  expect(run.ranges.gmail.since).toBe("2026-01-19T22:00:00.000Z");
+  expect(Date.parse(run.until) - Date.parse(run.ranges.slack.since)).toBe(86400000);
+  expect(run.ranges.jira.since).toBe(run.ranges.slack.since);
+  const checkpoints = { gmail: "2026-02-01T10:00:00Z", slack: "2026-02-01T11:00:00Z", jira: "2026-02-01T12:00:00Z" };
+  const ranges = syncRanges(checkpoints, null, "2026-02-02T00:00:00Z", undefined, input.sourceSince);
+  expect(ranges.gmail).toEqual({ since: run.ranges.gmail.since, previous: checkpoints.gmail });
+  expect(ranges.slack.since).toBe(checkpoints.slack);
+  expect(ranges.jira.since).toBe(checkpoints.jira);
+  expect(() => syncRanges(checkpoints, null, run.until, undefined, { gmail: "2999-01-01T00:00:00Z" })).toThrow(/precede/);
+  expect(() => syncStartSchema.parse({ ...input, sourceSince: { gmail: "yesterday" } })).toThrow();
+  expect(() => syncStartSchema.parse({ ...input, sourceSince: { unknown: "2026-01-01T00:00:00Z" } })).toThrow();
+});
 
 it("retains a legacy collector's chosen account, idempotency and read-only task tools", async () => {
   const f = await setup();

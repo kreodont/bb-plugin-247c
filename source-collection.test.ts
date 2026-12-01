@@ -235,7 +235,7 @@ it("retries a transient MCP error payload and does not cite its failed body", as
     return { content: [{ type: "text", text: '{"threads":[]}' }] };
   } } };
   const bundle = await collectSources(sampleRun(), [], { gmailQuotaUnitsPerMinute: Infinity, connect: async () => connections });
-  expect(attempts).toBe(3);
+  expect(attempts).toBe(5); // Four daily searches and one transient retry.
   expect(bundle.reports[0].status).toBe("complete");
   expect(bundle.calls.some(c => c.output.includes("currently unavailable"))).toBe(false);
 });

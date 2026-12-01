@@ -85,3 +85,42 @@ it("compares the estimate with unique threads across all successfully paged resu
   expect(tokens).toEqual([undefined, "next-page"]);
   expect(bundle.reports[0]).toMatchObject({ status: "complete", threadsRead: 51, paginationComplete: true });
 });
+
+it.each([false, true])("recovers a long Gmail interval by day and preserves a partial day's gap: %s", async (incompleteDay) => {
+  const dates = ["2026/11/29", "2026/11/30", "2026/12/01"], queries: string[] = [], reads: string[] = [];
+  const recovery = run(); recovery.ranges.gmail.since = "2026-11-29T12:00:00Z";
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call(tool, args) {
+      if (tool === "search_threads") {
+        const query = String(args.query); queries.push(query);
+        if (query.startsWith("is:unread")) return response({});
+        const index = dates.findIndex(date => query.startsWith(`after:${date} `));
+        // The unsplit range exceeds the connector page limit and has no cursor.
+        if (query.includes("after:2026/11/29 before:2026/12/02")) return response({ threads: ids(50), resultCountEstimate: "80" });
+        return response({ threads: ids(30, index * 25), resultCountEstimate: incompleteDay && index === 1 ? "72" : "30" });
+      }
+      reads.push(String(args.threadId)); return response({ id: args.threadId, messages: [] });
+    } },
+  };
+  const bundle = await collectSources(recovery, [], { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity });
+  expect(queries.filter(query => query.startsWith("after:")).map(query => query.split(" ").slice(0, 2).join(" "))).toEqual([
+    "after:2026/11/29 before:2026/11/30", "after:2026/11/30 before:2026/12/01", "after:2026/12/01 before:2026/12/02",
+  ]);
+  expect(reads).toHaveLength(80);
+  expect(new Set(reads).size).toBe(80);
+  expect(bundle.reports[0]).toMatchObject({ status: incompleteDay ? "partial" : "complete", paginationComplete: !incompleteDay });
+});
+
+it("stops a long daily search at the call budget without claiming the remaining days were checked", async () => {
+  const recovery = run(); recovery.ranges.gmail.since = "2026-01-01T12:00:00Z";
+  let searches = 0;
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call() { searches++; return response({}); } },
+  };
+  const bundle = await collectSources(recovery, [], { connect: async () => connections, maxCalls: 4, gmailQuotaUnitsPerMinute: Infinity });
+  expect(searches).toBe(4);
+  expect(bundle.reports[0]).toMatchObject({ status: "partial", paginationComplete: false });
+  expect(bundle.reports[0].detail).toContain("before all calendar days were checked");
+});

@@ -277,7 +277,12 @@ export function nativeRequest(value: z.infer<typeof requestSchema>): NewThreadRe
 }
 export const sessionStartSchema = z.object({ taskId: idSchema, revision: revisionSchema, requestId: z.uuid(), continueSessionId: idSchema.optional(), criteria: z.array(z.string().trim().min(1).max(1500)).max(20).default([]), request: requestSchema }).strict();
 export const settingsViewSchema = z.object({ codexReviewer: z.string(), claudeReviewer: z.string(), maximumRepairs: z.number(), sessionMinutes: z.number(), excludedReviewModels: z.string().optional(), automaticProcessing: z.boolean().optional() });
-export const syncStartSchema = z.object({ requestId: z.uuid(), since: z.iso.datetime({ offset: true }).nullable().default(null), request: requestSchema }).strict();
+export const sourceSinceSchema = z.object({
+  gmail: z.iso.datetime({ offset: true }).optional(),
+  slack: z.iso.datetime({ offset: true }).optional(),
+  jira: z.iso.datetime({ offset: true }).optional(),
+}).strict();
+export const syncStartSchema = z.object({ requestId: z.uuid(), since: z.iso.datetime({ offset: true }).nullable().default(null), sourceSince: sourceSinceSchema.optional(), request: requestSchema }).strict();
 export const syncImportSchema = z.object({ requestId: z.uuid(), path: z.string().min(1).max(4096), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const syncStateSchema = z.object({ runs: z.array(syncRunSchema), candidates: z.array(syncCandidateSchema), pending: z.number(), checkpoints: z.record(sourceKeySchema, z.string().nullable()), nextSince: z.record(sourceKeySchema, z.string()) });
 export const scriptAnalysisStartSchema = z.object({

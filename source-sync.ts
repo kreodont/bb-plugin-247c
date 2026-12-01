@@ -95,12 +95,15 @@ function sameSourceRequest(a: SyncDraft, b: SyncDraft): boolean {
   return left.events === right.events && covered(left, right) && covered(right, left);
 }
 
-export function syncRanges(checkpoints: Record<string, string | null>, since: string | null, until: string, initialSince?: Record<string, string | null>): SyncRun["ranges"] {
-  if (since && Date.parse(since) >= Date.parse(until)) throw new PolicyError("The start date must precede the check's start time.");
-  return Object.fromEntries(SYNC_SOURCES.map((source) => [source, {
-    since: since ? new Date(since).toISOString() : checkpoints[source] ?? initialSince?.[source] ?? new Date(Date.parse(until) - 86400000).toISOString(),
-    previous: checkpoints[source],
-  }])) as SyncRun["ranges"];
+export function syncRanges(checkpoints: Record<string, string | null>, since: string | null, until: string, initialSince?: Record<string, string | null>, sourceSince: Partial<Record<SyncSource, string>> = {}): SyncRun["ranges"] {
+  if ([since, ...Object.values(sourceSince)].some(value => value && Date.parse(value) >= Date.parse(until))) throw new PolicyError("The start date must precede the check's start time.");
+  return Object.fromEntries(SYNC_SOURCES.map((source) => {
+    const requested = sourceSince[source] ?? since;
+    return [source, {
+      since: requested ? new Date(requested).toISOString() : checkpoints[source] ?? initialSince?.[source] ?? new Date(Date.parse(until) - 86400000).toISOString(),
+      previous: checkpoints[source],
+    }];
+  })) as SyncRun["ranges"];
 }
 
 // Only direct, read-only connector calls can substantiate imported evidence.
@@ -482,7 +485,7 @@ export class SourceSyncStore {
       const pendingCandidates = this.pendingCandidates();
       const until = now();
       const run: SyncRun = { id: input.requestId, status: "starting", threadId: null, provider: input.request.providerId, model: input.request.model,
-        startedAt: until, until, finishedAt: null, manualSince: input.since, ranges: syncRanges(this.checkpoints(), input.since, until, this.initialSince()),
+        startedAt: until, until, finishedAt: null, manualSince: input.since, ranges: syncRanges(this.checkpoints(), input.since, until, this.initialSince(), input.sourceSince),
         reports: [], error: null, suggestions: 0, duplicates: 0, fingerprint };
       const request = packSourceRequest({ input, snapshots, pendingCandidates, incremental });
       this.repo.db.prepare("INSERT INTO source_sync_runs(id,status,thread_id,value_json,request_json,context_gzip) VALUES (?,?,?,?,?,?)").run(run.id, run.status, null, JSON.stringify(run), request.metadata, request.context);

@@ -1,3 +1,7 @@
+# 0.5.168
+
+Split Gmail recovery searches into consecutive calendar days, deduplicate threads before full reads, and preserve partial coverage if any day is incomplete or a budget stops the search. Source checks accept optional per-source `sourceSince` dates so one source can be recovered while the others resume from their normal checkpoints. Existing launch requests retain their idempotency keys and behavior. No database migration is required.
+
 # 0.5.167
 
 Use the Gmail connector's supported calendar-date search syntax for incremental collection and pull-request context. Cover timezone boundaries conservatively, preserve the exact message cutoff during full reads, and quote task identifiers. Detect missing pagination when the connector reports more results than it returned, including short or empty pages; a count estimate alone never proves that a full page is final. Incomplete searches preserve the previous checkpoint. No database migration is required.
