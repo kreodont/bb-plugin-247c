@@ -111,6 +111,59 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(maintenance.remove_backups(self.config, plan), 0)
         self.assertTrue(Path(plan['remove'][0]['path']).exists())
 
+    def manual_backup(self):
+        path = self.snapshot(0)
+        with contextlib.closing(sqlite3.connect(self.root/'bb.db')) as db, db:
+            db.execute('DELETE FROM plugin_state_snapshots')
+        os.utime(path, (time.time()-30*86400, time.time()-30*86400))
+        args = SimpleNamespace(register_backup=str(path), config=str(self.root/'policy.json'))
+        maintenance.register(self.config, args)
+        return path, self.config['manualBackups'][0]
+
+    def test_registered_content_survives_device_renumbering_and_old_backup_expires(self):
+        path, entry = self.manual_backup()
+        self.assertEqual(entry['sha256'], maintenance.file_hash(path))
+        entry['identity'][0] += 1
+        for n in range(1, 4): self.snapshot(n)
+        plan = maintenance.backup_plan(self.config)
+        self.assertEqual([c['path'] for c in plan['remove']], [str(path)])
+        self.assertEqual(plan['preservedManualBackups'], [])
+        with patch.object(maintenance, 'bb', return_value={'jobs': []}):
+            self.assertGreater(maintenance.remove_backups(self.config, plan), 0)
+        self.assertFalse(path.exists())
+        self.assertEqual(len(plan['keep']), 3)
+
+    def test_legacy_registration_is_preserved_and_reported_after_device_change(self):
+        path, entry = self.manual_backup()
+        del entry['sha256']
+        self.assertTrue(maintenance.registered_backup_matches(path, entry))
+        entry['identity'][0] += 1
+        plan = maintenance.backup_plan(self.config)
+        self.assertEqual(plan['keep'], [])
+        self.assertEqual(plan['remove'], [])
+        self.assertEqual(plan['preservedManualBackups'][0]['path'], str(path))
+        self.assertTrue(path.exists())
+
+    def test_same_size_and_timestamp_do_not_hide_changed_backup_content(self):
+        path, entry = self.manual_backup()
+        before = path.stat()
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute('UPDATE tasks SET id=99')
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(maintenance.file_identity(path), entry['identity'])
+        self.assertFalse(maintenance.registered_backup_matches(path, entry))
+        plan = maintenance.backup_plan(self.config)
+        self.assertEqual(plan['keep'], [])
+        self.assertEqual(plan['preservedManualBackups'][0]['path'], str(path))
+
+    def test_replaced_backup_is_preserved_even_if_contents_are_identical(self):
+        path, entry = self.manual_backup()
+        replacement = path.with_suffix('.replacement')
+        replacement.write_bytes(path.read_bytes())
+        os.utime(replacement, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
+        replacement.replace(path)
+        self.assertFalse(maintenance.registered_backup_matches(path, entry))
+
     def test_crash_recovery_restores_uncommitted_rename_and_removes_committed_trash(self):
         p = self.snapshot(0)
         original = p.parent
