@@ -2,7 +2,7 @@
 
 Without an external updater, the same warnings monitor native source checks. Failures before collection starts, including account, model, workspace and snapshot preparation errors, are saved in Check history with their cause and time. They leave source checkpoints unchanged. Missed scheduled checks retain the sidebar badge and app notification even when another run is scheduled; a future run is not evidence of recovery. A running retry does not clear a recorded failure. Dismissing its notification keeps the badge and panel banner visible.
 
-Native checks snapshot all tasks, including closed tasks used for duplicate detection. The task-card view's 500-row display limit does not limit collection or matching. Stored snapshots retain the existing payload byte limit.
+Native checks snapshot all tasks, including closed tasks used for duplicate detection. The task-card view's 500-row display limit does not limit collection or matching. Stored snapshots retain the existing payload byte limit. A missed-schedule warning also stays visible during recovery until a completed check confirms the interval has been processed.
 
 247C can monitor an existing BB script automation independently of the collection script. Configure `sourceUpdaterProjectId` and `sourceUpdaterAutomationId` in the installation's private settings patch. Both default to blank. The monitor reads the Automations plugin's public API every 30 seconds, including while the 247C panel is closed. It never launches a model, changes the schedule, resumes paused work or approves proposals.
 

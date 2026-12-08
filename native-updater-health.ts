@@ -30,6 +30,8 @@ export function evaluateNativeUpdater(runs: SyncRun[], settings: Schedule, now: 
     `${gaps.map(r => `${({ gmail: "Gmail", slack: "Slack", jira: "Jira", teams: "Teams", outlook: "Outlook", clickup: "ClickUp" })[r.source]}: ${r.detail}`).join("\n").slice(0, 3000)}\nUnread intervals are preserved for the next check. Some work may be missing from Proposals.`,
     `partial/${gaps.map(r => r.source).sort().join(",")}`);
   if (active && now - Date.parse(active.startedAt) > 30 * 60000) return problem("overdue", "Source check is taking too long", "The check has been running for more than 30 minutes. Open Updates to inspect it.", "stuck");
+  if (active && due && terminal && Date.parse(terminal.startedAt) < due) return problem("overdue", "Scheduled source check is overdue",
+    "A new check is covering the missed interval. Source updates may still be missing until it finishes successfully.", "overdue");
   if (!active && due && (!sorted.length || Date.parse(sorted[0].startedAt) < due)) return problem("overdue", "Scheduled source check is overdue", "No check started in the latest scheduled slot. Source updates may be missing. Open Updates to inspect or retry it.", "overdue");
   return base;
 }
