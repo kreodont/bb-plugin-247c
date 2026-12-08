@@ -36,6 +36,19 @@ it("does not report an enabled schedule with no recorded launches as healthy", (
   expect(evaluateNativeUpdater([], { ...settings, hourlyUpdates: false }, now)).toMatchObject({ configured: false, alert: false });
 });
 
+it("keeps a missed-slot incident visible during recovery without warning on ordinary scheduled checks", () => {
+  const completed = { ...run, status: "completed" as const, reports: [] };
+  const at = Date.parse("2026-10-08T09:05:00Z");
+  const overdue = evaluateNativeUpdater([completed], settings, at);
+  expect(overdue).toMatchObject({ alert: true, status: "overdue" });
+  const retry = { ...completed, id: "retry", status: "working" as const, startedAt: "2026-10-08T09:00:00Z", finishedAt: null };
+  expect(evaluateNativeUpdater([retry, completed], settings, at)).toMatchObject({ alert: true, running: true, incidentId: overdue.incidentId });
+  const recovered = { ...retry, status: "completed" as const, finishedAt: "2026-10-08T09:06:00Z" };
+  expect(evaluateNativeUpdater([recovered, completed], settings, at + 60000)).toMatchObject({ alert: false });
+  const next = { ...retry, id: "next", startedAt: "2026-10-08T10:00:00Z" };
+  expect(evaluateNativeUpdater([next, recovered, completed], settings, Date.parse("2026-10-08T10:05:00Z"))).toMatchObject({ alert: false, running: true });
+});
+
 it("exposes native failures through the actual health RPC with no external automation configured", async () => {
   const f = await fixture();
   try {
