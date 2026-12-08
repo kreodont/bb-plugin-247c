@@ -1,3 +1,7 @@
+# 0.5.169
+
+Allow source checks with more than 500 tasks by taking the complete task snapshot independently of the capped card list. Retain closed tasks for duplicate detection. Save launch preparation failures in check history with their cause, preserve checkpoints, and keep warnings visible through retries. Missed scheduled checks show a red sidebar badge, panel banner and app notification even when another run is scheduled. An enabled schedule with no recorded launches cannot appear healthy. No database migration is required.
+
 # 0.5.168
 
 Split Gmail recovery searches into consecutive calendar days, deduplicate threads before full reads, and preserve partial coverage if any day is incomplete or a budget stops the search. Source checks accept optional per-source `sourceSince` dates so one source can be recovered while the others resume from their normal checkpoints. Existing launch requests retain their idempotency keys and behavior. No database migration is required.

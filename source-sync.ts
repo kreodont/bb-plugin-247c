@@ -476,12 +476,35 @@ export class SourceSyncStore {
     const ranges = syncRanges(checkpoints, null, now(), this.initialSince());
     return { runs, candidates: this.candidates(), pending, checkpoints, nextSince: { ...this.initialSince(), ...Object.fromEntries(Object.entries(checkpoints).filter(([, value]) => value !== null)), ...Object.fromEntries(SYNC_SOURCES.map((source) => [source, ranges[source].since])) } as Record<string, string> };
   }
+  private taskSnapshots(): TaskDossier[] {
+    // The task-card list is a capped UI view, not the source-check catalogue.
+    // Include closed tasks too so new source findings cannot duplicate them.
+    // packSourceRequest still enforces the stored payload's byte limit.
+    return (this.repo.db.prepare("SELECT id FROM tasks ORDER BY updated_at DESC,id").all() as { id: string }[])
+      .map(task => this.repo.kernel.getDossier(task.id));
+  }
+  recordStartFailure(requestId: string, error: unknown, input?: SyncStart) {
+    this.repo.store.transaction(() => {
+      // Do not overwrite an existing attempt or turn a concurrent start into
+      // an outage. No checkpoint advances when launch preparation fails.
+      if (this.active().length || this.repo.db.prepare("SELECT id FROM source_sync_runs WHERE id=?").get(requestId)) return;
+      const timestamp = now();
+      const run = syncRunSchema.parse({ id: requestId, status: "blocked", threadId: null,
+        provider: input?.request.providerId ?? "", model: input?.request.model ?? "",
+        startedAt: timestamp, until: timestamp, finishedAt: timestamp, manualSince: input?.since ?? null,
+        ranges: syncRanges(this.checkpoints(), null, timestamp, this.initialSince()), reports: [],
+        error: `Source check could not start: ${error instanceof Error ? error.message : String(error)}`.slice(0, 4000),
+        suggestions: 0, duplicates: 0, fingerprint: digest(input ?? { requestId }) });
+      const request = packSourceRequest({ ...(input ? { input } : {}), snapshots: [] });
+      this.repo.db.prepare("INSERT INTO source_sync_runs(id,status,thread_id,value_json,request_json,context_gzip) VALUES (?,?,?,?,?,?)")
+        .run(run.id, run.status, null, JSON.stringify(run), request.metadata, request.context);
+      this.repo.changed();
+    });
+  }
   insert(input: SyncStart, fingerprint = digest(input), incremental = false): SyncRun {
     return this.repo.store.transaction(() => {
       if (this.active().length) throw new PolicyError("A check is already running. Wait for it to finish or stop it.");
-      const list = this.repo.list(true);
-      if (list.total > 500) throw new PolicyError("247C contains more than 500 tasks. A complete cross-check exceeds the limit for one run.");
-      const snapshots = list.tasks.map((task) => this.repo.kernel.getDossier(task.id));
+      const snapshots = this.taskSnapshots();
       const pendingCandidates = this.pendingCandidates();
       const until = now();
       const run: SyncRun = { id: input.requestId, status: "starting", threadId: null, provider: input.request.providerId, model: input.request.model,
@@ -497,9 +520,7 @@ export class SourceSyncStore {
     provenance: { path: string; sha256: string } }, calls: SourceCall[]): SyncRun {
     return this.repo.store.transaction(() => {
       if (this.active().length) throw new PolicyError("A check is already running. Retry the saved bundle after it finishes.");
-      const list = this.repo.list(true);
-      if (list.total > 500) throw new PolicyError("A complete task snapshot exceeds 500 tasks.");
-      const snapshots = list.tasks.map(task => this.repo.kernel.getDossier(task.id));
+      const snapshots = this.taskSnapshots();
       for (const draft of imported.input.suggestions) if (draft.taskId) {
         const revision = imported.taskRevisions[draft.taskId];
         if (revision === undefined) throw new PolicyError("The collector must supply the task revision used for analysis.");
@@ -769,6 +790,13 @@ export class SourceSyncRuntime {
       if (run.fingerprint !== digest(input)) throw new PolicyError("The launch key has already been used with different parameters.");
       return run;
     }
+    try { return await this.prepareStart(input, options); }
+    catch (error) {
+      if (!this.disposed) this.store.recordStartFailure(input.requestId, error, input);
+      throw error;
+    }
+  }
+  private async prepareStart(input: SyncStart, options: { incremental?: boolean }): Promise<SyncRun> {
     if (input.request.input.some((i) => i.type !== "text")) throw new PolicyError("Check parameters must be text.");
     const routed = { ...input, request: await this.threadRouting.request(input.request) };
     const environment = routed.request.environment;

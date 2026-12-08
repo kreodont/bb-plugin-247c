@@ -67,8 +67,7 @@ function statusPath(data: UpdaterHealthState | null) {
 }
 
 function isAdvisory(data: UpdaterHealthState | null) {
-  return Boolean(data && !data.calendarAlert && (data.status === "waiting" || data.status === "partial"
-    || (data.status === "overdue" && !data.running && data.nextRunAt !== null)));
+  return Boolean(data && !data.calendarAlert && (data.status === "waiting" || data.status === "partial"));
 }
 
 export function UpdaterHealthBanner({ showHealthy = false }: { showHealthy?: boolean }) {
@@ -87,7 +86,7 @@ export function UpdaterHealthBanner({ showHealthy = false }: { showHealthy?: boo
       <span className="ml-2 text-xs">{analysisStateLabel(data.analysisThreads![0].state)} · {data.analysisThreads![0].model} · {data.analysisThreads![0].reasoningLevel}</span>
       <details className="mt-2 text-xs"><summary>Analysis history · {data.analysisThreads!.length}</summary>{data.analysisThreads!.map(thread => <div key={thread.threadId} className="mt-1"><Button size="sm" variant="ghost" onClick={() => navigate.toThread(thread.threadId)}>{thread.title}</Button> · {analysisStateLabel(thread.state)}{thread.error && <p>{thread.error}</p>}{thread.hasSavedAttempt && <SavedAnalysisAttempt threadId={thread.threadId} />}</div>)}</details>
     </div>}
-    {(showHealthy || waiting || data.pendingRecords > 0) && data.nextRunAt && <p className="mt-2 text-xs text-muted-foreground">Next scheduled run: {timestamp(data.nextRunAt, data.timeZone)}</p>}
+    {(showHealthy || data.alert || data.pendingRecords > 0) && data.nextRunAt && <p className="mt-2 text-xs text-muted-foreground">Next scheduled run: {timestamp(data.nextRunAt, data.timeZone)}</p>}
   </section>;
 }
 

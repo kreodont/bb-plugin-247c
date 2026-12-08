@@ -154,8 +154,60 @@ it("keeps real start failures visible and safely skips a manual-start race", asy
   const { sync, source } = await setup(); const at = new Date("2026-09-11T05:00:00Z");
   const start = vi.spyOn(sync, "start").mockRejectedValue(new Error("Provider unavailable"));
   await expect(scheduledSourceUpdate(sync, async () => true, at, athens)).rejects.toThrow("Provider unavailable");
-  start.mockImplementation(async () => { sync.store.insert({ ...source, requestId: randomUUID() }); throw new Error("Already running"); });
+  const failed = sync.store.run(hourlyUpdateId("2026-09-11T08"));
+  expect(failed).toMatchObject({ status: "blocked", threadId: null, error: "Source check could not start: Provider unavailable" });
   expect(await scheduledSourceUpdate(sync, async () => true, at, athens)).toBeNull();
+  expect(start).toHaveBeenCalledOnce();
+  start.mockImplementation(async () => { sync.store.insert({ ...source, requestId: randomUUID() }); throw new Error("Already running"); });
+  expect(await scheduledSourceUpdate(sync, async () => true, new Date("2026-09-11T06:00:00Z"), athens)).toBeNull();
+  expect(sync.store.state().runs.filter(run => run.status === "blocked")).toHaveLength(1);
+});
+
+it("persists preflight errors across reloads, leaves checkpoints unchanged and alerts until successful recovery", async () => {
+  const { f, sync, source } = await setup();
+  const checkpoint = "2026-09-10T17:00:00Z";
+  sync.repo.db.prepare("INSERT INTO source_sync_checkpoints VALUES (?,?)").run("gmail", checkpoint);
+  const input = { ...source, requestId: randomUUID(), request: { ...source.request, model: "unavailable-model" } };
+  await expect(sync.start(input)).rejects.toThrow("selected account or model is unavailable");
+  expect(sync.store.run(input.requestId)).toMatchObject({ status: "blocked", threadId: null, error: expect.stringContaining("could not start") });
+  expect(sync.store.checkpoints().gmail).toBe(checkpoint);
+  expect(f.threads.size).toBe(0);
+  await f.reload();
+  expect(await f.harness.behavior.callRpc("updaterHealth", {})).toMatchObject({ configured: true, alert: true, status: "failed", detail: expect.stringContaining("could not start") });
+  const store = new SourceSyncStore(f.repo);
+  const retry = store.insert({ ...source, requestId: randomUUID() });
+  expect(await f.harness.behavior.callRpc("updaterHealth", {})).toMatchObject({ alert: true, running: true });
+  store.save({ ...retry, status: "completed", finishedAt: retry.until });
+  expect(await f.harness.behavior.callRpc("updaterHealth", {})).toMatchObject({ alert: false });
+  expect(store.checkpoints().gmail).toBe(checkpoint);
+});
+
+it("records schedule preparation errors even before a launch request exists", async () => {
+  const f = await fixture(); hosts.push(f);
+  const sync = new SourceSyncRuntime(f.bb, f.repo);
+  await expect(scheduledSourceUpdate(sync, async () => true, new Date("2026-09-11T05:00:00Z"), athens)).rejects.toThrow("Run a Custom check first");
+  expect(sync.store.nativeHealthRuns()).toEqual([expect.objectContaining({ status: "blocked", error: expect.stringContaining("Run a Custom check first") })]);
+  expect(await f.harness.behavior.callRpc("updaterHealth", {})).toMatchObject({ alert: true, status: "failed" });
+});
+
+it("snapshots every task beyond the card-list limit for native and imported checks", async () => {
+  const { f, sync, source } = await setup();
+  const ids: string[] = [];
+  for (let index = 0; index < 505; index++) ids.push((await f.create(`Source matching fixture ${index}`)).id);
+  // The oldest task is beyond the card-list cap and must still participate
+  // in duplicate detection, including after it has been closed.
+  f.repo.db.prepare("UPDATE tasks SET status='done',updated_at='2020-01-01T00:00:00Z' WHERE id=?").run(ids[0]);
+  expect(f.repo.list(true).tasks).toHaveLength(500);
+  const run = sync.store.insert({ ...source, requestId: randomUUID() });
+  const snapshots = sync.store.request(run.id).snapshots;
+  expect(new Set(snapshots.map(d => d.task.id))).toEqual(new Set(ids));
+  expect(snapshots.find(d => d.task.id === ids[0])?.task.status).toBe("done");
+  sync.store.save({ ...run, status: "cancelled", finishedAt: run.until });
+  const imported = sync.store.importResult({ id: randomUUID(), provider: "test", model: "test", startedAt: run.startedAt, until: run.until,
+    windows: { gmail: { since: run.ranges.gmail.since } }, taskRevisions: {},
+    input: { suggestions: [], reports: [{ source: "gmail", status: "unavailable", detail: "Fixture", callRefs: [], paginationComplete: false, linkedTasksChecked: false, scanned: 0, threadsRead: 0 }] },
+    provenance: { path: "fixture.json", sha256: "test" } }, []);
+  expect(sync.store.request(imported.id).snapshots.map(d => d.task.id)).toEqual(snapshots.map(d => d.task.id));
 });
 
 it("wires the native schedule to settings and launches the existing collector without changing tasks", async () => {
