@@ -9,7 +9,7 @@ export function evaluateNativeUpdater(runs: SyncRun[], settings: Schedule, now: 
   const active = sorted.find(r => r.status === "starting" || r.status === "working");
   const terminal = sorted.find(r => ["completed", "partial", "blocked"].includes(r.status));
   const success = sorted.find(r => r.status === "completed");
-  const base: UpdaterHealthState = { ...emptyUpdaterHealth(now), mode: "native", configured: sorted.length > 0,
+  const base: UpdaterHealthState = { ...emptyUpdaterHealth(now), mode: "native", configured: settings.hourlyUpdates || sorted.length > 0,
     status: active ? "running" : "healthy", title: active ? "Source check in progress" : "Source checks are complete",
     timeZone: settings.timeZone, running: Boolean(active), lastStartedAt: sorted[0] ? Date.parse(sorted[0].startedAt) : null,
     lastSuccessAt: success?.finishedAt ? Date.parse(success.finishedAt) : null };
@@ -30,6 +30,6 @@ export function evaluateNativeUpdater(runs: SyncRun[], settings: Schedule, now: 
     `${gaps.map(r => `${({ gmail: "Gmail", slack: "Slack", jira: "Jira", teams: "Teams", outlook: "Outlook", clickup: "ClickUp" })[r.source]}: ${r.detail}`).join("\n").slice(0, 3000)}\nUnread intervals are preserved for the next check. Some work may be missing from Proposals.`,
     `partial/${gaps.map(r => r.source).sort().join(",")}`);
   if (active && now - Date.parse(active.startedAt) > 30 * 60000) return problem("overdue", "Source check is taking too long", "The check has been running for more than 30 minutes. Open Updates to inspect it.", "stuck");
-  if (!active && due && sorted.length && Date.parse(sorted[0].startedAt) < due) return problem("overdue", "Scheduled source check is overdue", "No check started in the latest scheduled slot. Open Updates to retry it.", "overdue");
+  if (!active && due && (!sorted.length || Date.parse(sorted[0].startedAt) < due)) return problem("overdue", "Scheduled source check is overdue", "No check started in the latest scheduled slot. Source updates may be missing. Open Updates to inspect or retry it.", "overdue");
   return base;
 }

@@ -31,6 +31,11 @@ it("detects failed and stalled checks and respects the weekday schedule", () => 
   expect(evaluateNativeUpdater([friday], settings, Date.parse("2026-10-12T05:21:00Z"))).toMatchObject({ alert: true, status: "overdue" });
 });
 
+it("does not report an enabled schedule with no recorded launches as healthy", () => {
+  expect(evaluateNativeUpdater([], settings, now)).toMatchObject({ configured: true, alert: true, status: "overdue", lastSuccessAt: null });
+  expect(evaluateNativeUpdater([], { ...settings, hourlyUpdates: false }, now)).toMatchObject({ configured: false, alert: false });
+});
+
 it("exposes native failures through the actual health RPC with no external automation configured", async () => {
   const f = await fixture();
   try {

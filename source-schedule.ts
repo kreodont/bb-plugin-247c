@@ -72,11 +72,14 @@ export async function scheduledSourceUpdate(sync: SourceSyncRuntime, enabled: ()
   // The native cron runner and a repeated callback must not create a second
   // check for a completed or failed attempt in the same hourly slot.
   if (sync.repo.db.prepare("SELECT id FROM source_sync_runs WHERE id=?").get(requestId)) return null;
-  const input = savedSourceCheck(sync, requestId, schedule, true);
-  try { return (await sync.start(input, { incremental: true })).id; }
+  try {
+    const input = savedSourceCheck(sync, requestId, schedule, true);
+    return (await sync.start(input, { incremental: true })).id;
+  }
   catch (error) {
     // A manual check may have started after the initial read.
     if (sync.store.active().length) return null;
+    sync.store.recordStartFailure(requestId, error);
     throw error;
   }
 }

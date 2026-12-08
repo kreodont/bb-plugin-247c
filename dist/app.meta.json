@@ -1,12 +1,12 @@
 {
   "sdkMajor": 0,
-  "sdkVersion": "0.6.157",
-  "artifactFormatVersion": 1,
+  "sdkVersion": "0.6.216",
+  "artifactFormatVersion": 2,
   "pluginId": "247c",
-  "pluginVersion": "0.5.168",
+  "pluginVersion": "0.5.169",
   "builtWith": {
-    "bbVersion": "0.50.1",
-    "pluginSdkVersion": "0.6.157"
+    "bbVersion": "0.51.0",
+    "pluginSdkVersion": "0.6.216"
   },
   "runtimeSlots": [
     "classVarianceAuthority",
@@ -18,5 +18,13 @@
     "reactDom",
     "sonner",
     "tailwindMerge"
-  ]
+  ],
+  "chunks": [
+    "chunks/chunk-YQXZIO2P.js",
+    "chunks/icon-extended-PPB2SX5Q.js"
+  ],
+  "entryChunks": [
+    "chunks/chunk-YQXZIO2P.js"
+  ],
+  "chunkRuntimeSlots": []
 }

@@ -260,17 +260,21 @@ it("keeps an import failure red even when records are also queued", async () => 
   expect(slot.getByRole("button", { name: state.title }).textContent).toBe("!");
 });
 
-it("shows an overdue check awaiting its next scheduled run in yellow without urgent alerts", async () => {
+it("keeps missed scheduled checks visible in the sidebar and notification even with a future run scheduled", async () => {
   const { UpdaterHealthBadge, UpdaterHealthNotification } = await import("./updater-health-ui.js");
   const state = { ...warning, status: "overdue" as const, title: "Scheduled source check is overdue",
     nextRunAt: Date.parse("2026-11-09T15:00:00Z"), timeZone: "Europe/Athens" };
   const slot = renderSlot({ component: () => <><UpdaterHealthBanner /><UpdaterHealthBadge /><UpdaterHealthNotification /></> }, {},
     { rpc: { updaterHealth: () => state } }); mounts.push(slot);
-  const banner = await slot.findByRole("status", { name: "Source updater status" });
-  expect(banner.className).toContain("border-amber-");
+  const banner = await slot.findByRole("alert", { name: "Source updater status" });
+  expect(banner.className).toContain("border-destructive");
   expect(banner.textContent).toContain("Next scheduled run: 9 Nov, 17:00");
-  expect(slot.queryByRole("alert")).toBeNull();
-  expect(slot.queryByRole("button", { name: state.title })).toBeNull();
+  expect(slot.getByRole("button", { name: state.title })).toBeTruthy();
+  await slot.findByRole("alert", { name: "247C updater notification" });
+  fireEvent.click(slot.getByRole("button", { name: "Dismiss notification" }));
+  expect(slot.queryByRole("alert", { name: "247C updater notification" })).toBeNull();
+  expect(slot.getByRole("button", { name: state.title })).toBeTruthy();
+  expect(slot.getByRole("alert", { name: "Source updater status" })).toBeTruthy();
 });
 
 it.each([
