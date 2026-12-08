@@ -69,6 +69,23 @@ def file_hash(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
+def file_identity(path):
+    stat = path.stat()
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
+
+def registered_backup_matches(path, entry):
+    actual = file_identity(path)
+    expected = entry.get('identity')
+    if not isinstance(expected, list) or len(expected) != 4 or actual[1:] != expected[1:]:
+        return False
+    # macOS device numbers can change across boots. A recorded content digest
+    # permits that change without trusting a replaced or modified backup.
+    digest = entry.get('sha256')
+    if digest is None:
+        return actual == expected
+    return (isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest) is not None
+            and file_hash(path) == digest and file_identity(path) == actual)
+
 def snapshot_rows(db, plugin):
     columns = {r[1] for r in db.execute('PRAGMA table_info(plugin_state_snapshots)')}
     if not SNAPSHOT_COLUMNS <= columns:
@@ -82,7 +99,7 @@ def backup_plan(config):
     if any(r['status'] in ['pending', 'rollback-pending', 'restoring'] for r in rows):
         return {'busy': True, 'keep': [], 'remove': [], 'rows': rows}
     root = data / 'plugins/snapshots' / config['pluginId']
-    candidates = []
+    candidates, preserved_manual = [], []
     for row in rows:
         folder = Path(row['snapshot_path'])
         path = Path(row['database_path']) if row['database_path'] else None
@@ -96,9 +113,10 @@ def backup_plan(config):
         if not direct(path) or not path.is_file() or path == data / 'plugins' / config['pluginId'] / 'data.db':
             continue
         # Registered identities prevent an unrelated replacement being removed.
-        stat = path.stat()
-        if [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns] != entry['identity']:
+        if not registered_backup_matches(path, entry):
+            preserved_manual.append({'path': str(path), 'reason': 'Registered identity or content changed; verify and register this backup again'})
             continue
+        stat = path.stat()
         candidates.append({'path': str(path), 'kind': 'manual', 'created': stat.st_mtime})
     candidates.sort(key=lambda x: (x['created'], x['kind'] == 'snapshot'), reverse=True)
     keep, hashes = [], set()
@@ -120,7 +138,7 @@ def backup_plan(config):
             break
     # If verification fails, preserve everything, including the last known good copy.
     if len(keep) < config.get('localBackupCount', 3):
-        return {'busy': False, 'keep': keep, 'remove': [], 'rows': rows, 'reason': 'Not enough verified recovery points'}
+        return {'busy': False, 'keep': keep, 'remove': [], 'rows': rows, 'preservedManualBackups': preserved_manual, 'reason': 'Not enough verified recovery points'}
     kept = {c['path'] for c in keep}
     remove = []
     for candidate in candidates:
@@ -131,7 +149,7 @@ def backup_plan(config):
         candidate['identity'] = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
         candidate['bytes'] = stat.st_size
         remove.append(candidate)
-    return {'busy': False, 'keep': keep, 'remove': remove, 'rows': rows}
+    return {'busy': False, 'keep': keep, 'remove': remove, 'rows': rows, 'preservedManualBackups': preserved_manual}
 
 def recover_journal(config):
     state = Path(config['stateDir'])
@@ -363,9 +381,12 @@ def register(config, args):
         path = Path(args.register_backup).absolute()
         if path == Path(config['dataDir'])/'plugins'/config['pluginId']/'data.db' or not verify_database(path):
             raise ValueError('Register a verified standalone backup, never the live database')
-        stat = path.stat()
+        identity = file_identity(path)
+        digest = file_hash(path)
+        if not direct(path) or file_identity(path) != identity:
+            raise RuntimeError('Backup changed during registration')
         entries = [entry for entry in config.get('manualBackups', []) if entry['path'] != str(path)]
-        entries.append({'path': str(path), 'identity': [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]})
+        entries.append({'path': str(path), 'identity': identity, 'sha256': digest})
         config['manualBackups'] = entries
         save(args.config, config)
         print(json.dumps({'registeredBackup': str(path)}))

@@ -1,3 +1,7 @@
+# 0.5.171
+
+Record content checksums when registering manual recovery databases. Local retention tolerates device-number changes after a restart only when the registered file metadata and checksum still match. Changed or unverified copies remain protected and are listed in the maintenance report. No database migration is required.
+
 # 0.5.170
 
 Keep a missed-schedule warning visible while a recovery check covers the overdue interval. Starting a retry alone does not clear the incident; a completed check does. Ordinary scheduled checks remain free of recovery warnings. No database migration is required.

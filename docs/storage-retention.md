@@ -55,7 +55,13 @@ this policy removes them only when newer verified recovery points replace them.
 Manual backup entries require a path and `identity` containing device, inode,
 size and nanosecond modification time. Only explicitly inventoried copies are
 eligible. The live plugin database can never be a manual backup candidate.
-Register a new manual copy with `--register-backup /absolute/backup.db`.
+Register a new manual copy with `--register-backup /absolute/backup.db`; registration
+verifies the database and records its SHA-256 digest. The digest lets the same
+backup remain eligible when macOS renumbers devices after a restart. Changed
+content, inode, size or modification time still protects the file. Older entries
+without a digest require an exact identity match. Identity or content mismatches
+appear in `preservedManualBackups`; verify and register those copies again to
+restore their eligibility. Preview never updates registrations implicitly.
 
 Register development work when it starts and finishes:
 
