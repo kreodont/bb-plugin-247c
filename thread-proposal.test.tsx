@@ -73,6 +73,21 @@ it("opens the exact session in a modal and returns focus to the chat without acc
   expect(JSON.stringify(compact.inspection.navigateCalls)).toContain(`/thread/${f.repo.session(session.id).reviewerThreadId}`);
 });
 
+it("shows explicit zero session time without asking the user to approve it again", async () => {
+  const { f, session, page } = await setup();
+  const quote = "The configuration is ready.";
+  await f.idle(session.workerThreadId!, quote);
+  await f.harness.behavior.callRpc("finish", { sessionId: session.id, withoutTime: true });
+  const reviewing = f.repo.session(session.id), ref = f.repo.transcript(session.id)!.messages.find(m => m.text === quote)!.ref;
+  await f.idle(reviewing.reviewerThreadId!, { rationale: "Save the result.", facts: [{ kind: "progress", text: quote, citations: [{ messageRef: ref, quote }] }],
+    changes: { status: { value: "done", evidenceRefs: ["fact:0"] } }, knowledge: [], reportedTime: null });
+  const p = page();
+  await p.findByText("Reported time: 0 minutes");
+  expect(p.queryByRole("checkbox", { name: "Select part: Reported time" })).toBeNull();
+  expect(p.queryByLabelText("Reported time proposal")).toBeNull();
+  expect(p.getByRole("button", { name: "Accept and complete task" })).toBeTruthy();
+});
+
 it("keeps partial review open, closes after the last acceptance and preserves the receipt for reopening", async () => {
   const { f, task, session, header, finish } = await setup();
   const user = userEvent.setup();

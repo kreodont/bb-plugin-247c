@@ -240,7 +240,7 @@ export default async function plugin(bb: BbPluginApi) {
     revert: ({ proposalId }) => { const proposal = repo.kernel.proposeRevert(proposalId); changed(); return proposal; },
     start: (input) => runtime.start(input),
     openChat: async (input) => { const session = await runtime.openChat(input, chatDefaults()); automatic.manualOpen(input.taskId); return session; },
-    finish: ({ sessionId, recorder }) => automatic.finish(sessionId, recorder),
+    finish: ({ sessionId, recorder, withoutTime }) => automatic.finish(sessionId, recorder, withoutTime),
     retry: ({ sessionId, recorder }) => runtime.retry(sessionId, recorder),
     resume: ({ sessionId }) => runtime.resume(sessionId),
     cancel: ({ sessionId }) => runtime.cancel(sessionId),

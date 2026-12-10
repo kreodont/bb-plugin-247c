@@ -325,6 +325,24 @@ it("records Done in manual Finish without enabling automatic acceptance or chang
   expect(s.days.taskItem(task.id, date)?.reportedMinutes).toBe(45);
   expect(s.auto.control().enabled).toBe(false);
 });
+it("applies a no-time session review without a pending time approval or changes to existing time", async () => {
+  const s = await setup(), { task, session } = await chat(s), date = s.days.today();
+  s.days.add({ taskId: task.id, date, reportedMinutes: 45, requestId: randomUUID() });
+  const before = s.days.taskItem(task.id, date);
+  const quote = "The requested investigation is complete.";
+  await s.f.idle(session.workerThreadId!, quote);
+  await s.auto.finish(session.id, "auto", true);
+  const reviewing = s.f.repo.session(session.id), ref = s.f.repo.transcript(session.id)!.messages.find(m => m.text === quote)!.ref;
+  await s.f.idle(reviewing.reviewerThreadId!, { rationale: "Record the investigation.",
+    facts: [{ kind: "progress", text: quote, citations: [{ messageRef: ref, quote }] }], knowledge: [],
+    changes: { status: { value: "done", evidenceRefs: ["fact:0"] } },
+    reportedTime: { minutes: 25, reason: "Estimated investigation effort.", evidenceRefs: ["fact:0"] } });
+  await s.auto.tick();
+  expect(s.f.repo.session(session.id)).toMatchObject({ status: "applied", reportedTimeMode: "zero", extraction: { reportedTime: { minutes: 0 } } });
+  expect(s.f.repo.pendingTotal()).toBe(0);
+  expect(s.days.taskItem(task.id, date)).toEqual(before);
+  expect(s.f.repo.kernel.getTask(task.id).status).toBe("done");
+});
 it("keeps Pause independent of status classification even with automatic mode off", async () => {
   const s = await setup(false), { task, session } = await chat(s);
   const quote = "The local fix is ready; deployment can be continued later.";

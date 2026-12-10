@@ -205,6 +205,7 @@ export class SessionRuntime {
       ...(mode === "conversation" ? { workerContext: acceptedWorkerContext(this.repo, input.taskId) } : {}),
       ...(closedTaskConversation ? { closedTaskConversation: true } : {}),
       ...(discussion && sessionFinishMode(discussion.session) ? { finishMode: sessionFinishMode(discussion.session) } : {}),
+      ...(discussion?.session.reportedTimeMode ? { reportedTimeMode: discussion.session.reportedTimeMode } : {}),
       continuedFrom: discussion?.session.id ?? null, discussionProposalId: discussion?.proposal?.id ?? null,
       workerThreadId: null, reviewerThreadId: null, environmentId: null, hostId: null, workerProvider: input.request.providerId, workerModel: input.request.model,
       reviewerProvider, reviewerModel, reviewerReasoning: input.request.reasoningLevel, round: 0, maximumRepairs: options.maximumRepairs, createdAt: timestamp, updatedAt: timestamp,
@@ -538,7 +539,7 @@ export class SessionRuntime {
       let extraction: Extraction;
       let proposalInput: ReturnType<typeof extractionProposal>;
       try {
-        extraction = validateExtraction(parseJsonResult(saved.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session), dossier.facts);
+        extraction = validateExtraction(parseJsonResult(saved.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session), dossier.facts, session.reportedTimeMode);
         proposalInput = extractionProposal(extraction, session, dossier, transcript);
       } catch (error) {
         if (error instanceof PolicyError || error instanceof ZodError) continue;
@@ -616,7 +617,7 @@ export class SessionRuntime {
       let extraction: Extraction;
       let proposalInput: ReturnType<typeof extractionProposal>;
       try {
-        extraction = validateExtraction(parseJsonResult(output.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session), dossier.facts);
+        extraction = validateExtraction(parseJsonResult(output.output, 512 * 1024), transcript, session.reportedTimeContext, this.repo.kernel.getTask(session.taskId).status, sessionFinishMode(session), dossier.facts, session.reportedTimeMode);
         proposalInput = extractionProposal(extraction, session, dossier, transcript);
       } catch (error) {
         // Only malformed model output is repairable. Operational failures and
@@ -709,7 +710,7 @@ export class SessionRuntime {
 
   private makeConversationProposal(session: Session, extraction: Extraction, proposalInput: ReturnType<typeof extractionProposal>, idempotencyKey = `conversation:${session.id}:${session.round}`) {
     this.current(session.id);
-    if (!extraction.changes && !extraction.facts.length && !extraction.knowledge.length && !extraction.reportedTime) {
+    if (!extraction.changes && !extraction.facts.length && !extraction.knowledge.length && !extraction.reportedTime?.minutes) {
       this.repo.saveSession({ ...session, status: "completed", extraction, error: null });
       this.repo.sessionEvent(session.id, "nothing-to-save", extraction.rationale);
       return;

@@ -37,7 +37,7 @@ export function AutomaticWorkPage() {
   }
   return <div className="h-full overflow-auto p-6"><div className="mx-auto max-w-4xl space-y-5">
     <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Automatic work</h2><Button disabled={!state || busy} variant={state?.enabled ? "outline" : "default"} onClick={() => void act(() => rpc.call("automationSet", { enabled: !state?.enabled }))}>{state?.enabled ? "Turn off" : "Turn on"}</Button></div>
-    <p className="text-sm text-muted-foreground">New incoming changes are accepted and work chats start automatically. Sessions stay open until you choose Finish session or Pause session. Reviews apply task changes; reported time stays in Proposals for your confirmation. External writes require your approval in the work chat.</p>
+    <p className="text-sm text-muted-foreground">New incoming changes are accepted and work chats start automatically. Sessions stay open until you choose Finish session or Finish without time. Reviews apply task changes; reported time stays in Proposals for your confirmation. External writes require your approval in the work chat.</p>
     <p className="text-sm text-muted-foreground">Up to {state?.maximumWorkers ?? 2} automatic chats work at once. Turning this off stops new launches and automatic approvals; already running responses can finish. Existing pending proposals are left for manual review when you turn it on.</p>
     {error && <p role="alert" className="text-destructive">{error}</p>}
     {state && <p>{state.queued} updates queued · {state.paused.length} tasks paused</p>}
@@ -46,16 +46,16 @@ export function AutomaticWorkPage() {
     {state?.paused.map(item => <div key={item.taskId} className="flex items-center gap-3 rounded border border-border p-3"><div className="flex-1"><p>{item.title}</p><p className="text-sm text-muted-foreground">Planned for {item.until} · waiting for manual continuation</p></div><Button disabled={busy} onClick={() => void act(async () => { const session = await rpc.call("openChat", { taskId: item.taskId, requestId: crypto.randomUUID() }); if (session.workerThreadId) navigate.toThread(session.workerThreadId); })}>Resume chat</Button></div>)}
   </div></div>;
 }
-export function ThreadPauseAction({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
+export function ThreadFinishWithoutTimeAction({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
   const rpc = useUxRpc(), [visible, setVisible] = useState(false), [busy, setBusy] = useState(false), [sessionId, setSessionId] = useState("");
   const refresh = useCallback(async () => { const { session } = await rpc.call("threadSession", { threadId }); setVisible(session?.mode === "conversation" && session.workerThreadId === threadId && session.status === "working"); setSessionId(session?.id ?? ""); }, [rpc, threadId]);
   useEffect(() => { void refresh().catch(() => setVisible(false)); }, [refresh]);
   useRealtime("desk-changed", () => void refresh().catch(() => setVisible(false)));
   if (!visible) return null;
-  return <Button size="sm" variant="outline" className={threadActionClass("pinned", isCompactViewport)} aria-label="Pause session" aria-description="End and review this session without choosing done or waiting. Keep the task open and plan it for tomorrow." disabled={busy} onClick={async () => {
+  return <Button size="sm" variant="outline" className={threadActionClass("pinned", isCompactViewport)} aria-label="Finish without time" aria-description="Finish and review this session with 0 reported minutes. Existing reported time stays unchanged." disabled={busy} onClick={async () => {
     if (busy) return; setBusy(true);
-    try { await rpc.call("pauseSession", { sessionId }); toast.success("Session paused", { description: "Results will be reviewed; the task stays open and is planned for tomorrow. Continue manually." }); }
-    catch (cause) { toast.error("Could not finish pausing", { description: cause instanceof Error ? cause.message : String(cause) }); }
+    try { await rpc.call("finish", { sessionId, withoutTime: true }); toast.success("Finishing without time", { description: "Results will be reviewed with 0 reported minutes for this session." }); }
+    catch (cause) { toast.error("Could not finish session", { description: cause instanceof Error ? cause.message : String(cause) }); }
     finally { setBusy(false); void refresh(); }
-  }}><Icon name="Pause" />{!isCompactViewport && (busy ? "Pausing…" : "Pause session")}</Button>;
+  }}><Icon name="Check" />{!isCompactViewport && (busy ? "Finishing…" : "Finish without time")}</Button>;
 }

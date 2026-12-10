@@ -78,7 +78,7 @@ export class SessionTime {
       let changed = 0;
       for (const row of rows) {
         const update = sessionUpdateSchema.parse(JSON.parse(row.value_json));
-        if (!update.extraction.reportedTime || !update.reportedTimeContext) continue;
+        if (!update.extraction.reportedTime?.minutes || !update.reportedTimeContext) continue;
         const reason = this.omissionReason(update.reportedTimeContext, row.task_id);
         if (!reason) continue;
         update.omittedReportedTime = { estimate: update.extraction.reportedTime, reason, omittedAt: this.days.now() };
@@ -106,7 +106,7 @@ export class SessionTime {
     return !!update.omittedReportedTime && !proposalParts({}, update.extraction).length;
   }
   check(extraction: Extraction, context: Session["reportedTimeContext"], taskId: string) {
-    if (!extraction.reportedTime) return;
+    if (!extraction.reportedTime?.minutes) return;
     if (!context) throw new PolicyError("This time estimate has no saved day context. Discuss the review to refresh it.");
     const reason = this.omissionReason(context, taskId);
     if (reason === "already_reported") throw new ConflictError("Time for this session was already accepted. Leave reported time unchecked.");
@@ -117,7 +117,7 @@ export class SessionTime {
   }
   apply(update: SessionUpdate, taskId: string, proposalId: string) {
     const estimate = update.extraction.reportedTime;
-    if (!estimate) return;
+    if (!estimate?.minutes) return;
     this.check(update.extraction, update.reportedTimeContext, taskId);
     this.days.applySessionReport(taskId, update.reportedTimeContext!.date, estimate.minutes,
       this.actor(update.reportedTimeContext!.sourceSessionId), proposalId, estimate.workSummary);

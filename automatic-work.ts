@@ -129,7 +129,7 @@ export class AutomaticWork {
     const page = await this.bb.sdk.threads.timeline({ threadId, segmentLimit: "100", includeNestedRows: "false", summaryOnly: "false", deferContent: "false" });
     return Math.max(0, ...page.rows.filter(r => r.kind === "conversation" && r.role === "user").map(r => r.sourceSeqEnd));
   }
-  async finish(id: string, recorder: "auto" | "same" | "personal-claude" = "auto") {
+  async finish(id: string, recorder: "auto" | "same" | "personal-claude" = "auto", withoutTime = false) {
     const session = this.repo.session(id);
     const enabled = this.control().enabled;
     if (session.mode === "conversation" && session.status === "working") {
@@ -138,7 +138,9 @@ export class AutomaticWork {
       if (session.automation?.outcome === "paused") this.manualOpen(session.taskId);
       const current = this.repo.session(id);
       this.repo.saveSession({ ...current, ...(finishMode ? { finishMode } : {}),
+        ...(withoutTime ? { reportedTimeMode: "zero" as const } : {}),
         ...(enabled ? { automation: { state: "reviewing" as const } } : {}) });
+      if (withoutTime && current.reportedTimeMode !== "zero") this.repo.sessionEvent(id, "finish-without-time", "The user chose Finish without time. Record 0 reported minutes for this session; preserve existing daily totals.");
     }
     return this.runtime.finish(id, recorder);
   }
