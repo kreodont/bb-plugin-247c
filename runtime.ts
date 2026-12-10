@@ -874,9 +874,17 @@ export class SessionRuntime {
     const results = await Promise.allSettled(this.repo.threadIds(id).map((t) => this.stopThread(t.threadId, t.role === "reviewer")));
     for (const result of results) if (result.status === "rejected") this.bb.log.warn(`Could not release a session thread: ${String(result.reason)}`);
   }
+  finishedChat(threadId: string) {
+    const session = this.repo.forThread(threadId);
+    return !this.disposed && session?.mode === "conversation" && session.workerThreadId === threadId
+      && session.finishedAt && !ACTIVE.has(session.status) && this.repo.hasTranscript(session.id) ? session : undefined;
+  }
   dispatch(threadId: string) {
     const session = this.repo.forThread(threadId);
     if (!session) return { action: "proceed" as const };
+    // The recorder owns a separate immutable snapshot. Continuing the user's
+    // chat after review does not reopen or append to that recorded session.
+    if (this.finishedChat(threadId)) return { action: "proceed" as const };
     try {
       if (session.status === "blocked") {
         const next = session.mode === "conversation" && !session.finishedAt && session.workerThreadId
@@ -898,6 +906,7 @@ export class SessionRuntime {
     if (bootstrap) return bootstrap;
     const decision = this.dispatch(context.thread.id);
     if (decision.action !== "proceed") return decision;
+    if (this.finishedChat(context.thread.id)) return decision;
     const session = this.repo.forThread(context.thread.id);
     if (!session || session.mode !== "conversation" || session.workerThreadId !== context.thread.id) return decision;
     const wait = (reason: string, sendAt = Date.now() + 1000) => ({ action: "wait" as const, reason, sendAt });

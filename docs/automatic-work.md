@@ -14,6 +14,14 @@ Active responses, background agents, queued messages, pending approvals and open
 
 After source completion, the recorder preserves the accepted task status and summary. It records the session's work and proposes reported time separately, without replacing manual time or counting it twice. A review startup failure retains the completed task and saved transcript for retry.
 
+After the review stops and its transcript has been saved, the original work chat
+can continue for explanations, learning or explicitly requested work. Unarchive
+it first if needed. Later messages do not reopen the task, restart automatic
+work, or change the saved transcript, review or reported-time proposal. Use
+**Discuss review** to record corrections to that review, or **New chat** to
+record new task work. Messages cannot be sent while collection or review is
+running; reviewer threads and sessions without a saved transcript stay protected.
+
 Workers answer directly in the chat without a work checkpoint tool. The final answer includes the useful result and any question that needs your decision. An idle reply releases the automatic worker slot while leaving the session open. After you finish or pause, a separate recorder checks the conversation evidence. Validated task changes, facts and knowledge are accepted automatically. Reported-time estimates remain pending in Proposals and preserve manual corrections. Hourly analysis does not add a second daily time estimate while this mode is enabled. Existing calendar time rules are unchanged.
 
 **Finish session** ends the conversation and requires the recorder to choose `done` when the whole request is complete or `waiting` (pending) otherwise. This requirement also applies when Automatic work is off; the proposed status then waits for manual acceptance. It explains the choice; it cannot silently omit the status. Reported-time confirmation stays separate. A finish action alone never proves completion or an external reply request.
