@@ -80,7 +80,7 @@ export const sessionTimeContextSchema = z.object({
 }).strict();
 export const sessionTimeEstimateSchema = z.object({
   workSummary: z.string().trim().min(1).max(500).nullable().optional(),
-  minutes: z.number().int().positive().max(525600), reason: z.string().trim().min(1).max(2000), evidenceRefs: refs,
+  minutes: z.number().int().nonnegative().max(525600), reason: z.string().trim().min(1).max(2000), evidenceRefs: refs,
 }).strict();
 export const reportedTimeOmissionSchema = z.object({
   reasonCode: z.enum(["user_instruction", "already_reported", "other_date", "insufficient_evidence", "no_unreported_work", "scope_unclear"]),
@@ -133,6 +133,7 @@ export const sessionStatusSchema = z.enum(["starting", "working", "collecting", 
 export const sessionSchema = z.object({
   automation: automationSessionSchema.optional(),
   finishMode: z.enum(["resolve", "pause", "source"]).optional(),
+  reportedTimeMode: z.literal("zero").optional(),
   id: idSchema, taskId: idSchema, baseRevision: revisionSchema, status: sessionStatusSchema, objective: z.string(), criteria: z.array(z.string()),
   mode: z.enum(["result", "conversation"]).default("result"), finishedAt: z.string().nullable().default(null),
   continuedFrom: idSchema.nullable().default(null),
@@ -362,7 +363,7 @@ export const rpcContract = defineRpcContract({
   revert: { input: z.object({ proposalId: idSchema }).strict(), output: proposalSchema },
   start: { input: sessionStartSchema, output: sessionSchema },
   openChat: { input: z.object({ taskId: idSchema, requestId: z.uuid() }).strict(), output: sessionSchema },
-  finish: { input: z.object({ sessionId: idSchema, recorder: z.enum(["auto", "same", "personal-claude"]).default("auto") }).strict(), output: sessionSchema },
+  finish: { input: z.object({ sessionId: idSchema, recorder: z.enum(["auto", "same", "personal-claude"]).default("auto"), withoutTime: z.boolean().default(false) }).strict(), output: sessionSchema },
   retry: { input: z.object({ sessionId: idSchema, recorder: z.enum(["auto", "same", "personal-claude"]).default("auto") }).strict(), output: sessionSchema },
   resume: { input: z.object({ sessionId: idSchema }).strict(), output: sessionSchema },
   cancel: { input: z.object({ sessionId: idSchema }).strict(), output: sessionSchema },

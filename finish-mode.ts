@@ -2,13 +2,25 @@ import type { Session } from "./contracts.js";
 import type { ProposalEvidence } from "./core/types.js";
 
 export const FINISH_PENDING_REF = "session:finish:pending";
+export const FINISH_WITHOUT_TIME_REF = "session:finish:without-time";
+export const ZERO_TIME_REASON = "The user chose Finish without time for this session. Its reported-time contribution is 0 minutes; existing daily totals are preserved.";
+export function zeroReportedTime() {
+  return { minutes: 0, reason: ZERO_TIME_REASON, evidenceRefs: [FINISH_WITHOUT_TIME_REF] };
+}
+export function withoutTimeInstructions(session: Session): string {
+  return session.reportedTimeMode === "zero"
+    ? `FINISH WITHOUT TIME: The user explicitly chose 0 reported minutes for this session. You MUST return reportedTime=${JSON.stringify(zeroReportedTime())} and reportedTimeOmission:null, including when work was substantial or time was already reported. Do not estimate positive minutes, infer a duration, or replace this explicit zero with null. This rule overrides the general time-estimation rules below. The supplied host decision ref supports only this zero contribution; it does not support task fields or knowledge. Record useful results and resolve the task normally. Preserve existing manual time, prior session totals, planned time and measured agent runtime.`
+    : "";
+}
 export function sessionFinishMode(session: Pick<Session, "finishMode" | "automation">) {
   return session.finishMode ?? (session.automation?.outcome === "paused" ? "pause" : undefined);
 }
 export function finishDecisionEvidence(session: Session): ProposalEvidence[] {
-  if (sessionFinishMode(session) !== "resolve") return [];
-  return [{ ref: FINISH_PENDING_REF, kind: "decision", source: `session-finish:${session.id}`, sourceRef: null,
-    text: "This session was ended with task resolution required: completed work is closed; otherwise the task remains pending. This action does not prove completion or that an external reply was requested." }];
+  return [
+    ...(sessionFinishMode(session) === "resolve" ? [{ ref: FINISH_PENDING_REF, kind: "decision" as const, source: `session-finish:${session.id}`, sourceRef: null,
+      text: "This session was ended with task resolution required: completed work is closed; otherwise the task remains pending. This action does not prove completion or that an external reply was requested." }] : []),
+    ...(session.reportedTimeMode === "zero" ? [{ ref: FINISH_WITHOUT_TIME_REF, kind: "decision" as const, source: `session-finish:${session.id}`, sourceRef: null, text: ZERO_TIME_REASON }] : []),
+  ];
 }
 export function finishModeInstructions(session: Session): string {
   const mode = sessionFinishMode(session);

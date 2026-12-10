@@ -1,5 +1,5 @@
 import { reportedTimeReviewWarning } from "./reported-time-review.js";
-import { AutomaticWorkPage, AutomaticWorkStatus, ThreadPauseAction } from "./automatic-work-ui.js";
+import { AutomaticWorkPage, AutomaticWorkStatus, ThreadFinishWithoutTimeAction } from "./automatic-work-ui.js";
 import { BacklogPage } from "./backlog-ui.js";
 import { SearchPage, prepareSearch } from "./search-ui.js";
 import { SearchShortcut } from "./search-shortcut.js";
@@ -583,7 +583,11 @@ function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection,
     <div className="divide-y divide-border">{Object.entries(update ? update.extraction.changes ?? {} : proposal.changes).map(([field, change]) => <div key={field} className="p-4"><h3 aria-label={fieldNames[field as keyof typeof fieldNames]} className="mb-3 text-sm font-medium">{pending ? selection.checkbox(`field:${field}`, fieldNames[field as keyof typeof fieldNames]) : fieldNames[field as keyof typeof fieldNames] + partOutcome(proposal.partReview, `field:${field}`)}</h3><div className="grid gap-4 sm:grid-cols-2"><div><p className="mb-1.5 text-xs text-muted-foreground">Before</p><div className="text-sm leading-relaxed text-muted-foreground"><DisplayValue value={field === "status" ? taskStatusNames[dossier.task.status] : field === "title" ? dossier.task.title : field === "urgent" || field === "important" ? axisName(dossier.planning[field]) : dossier.projection[field as Exclude<keyof typeof fieldNames, "status" | "title" | "urgent" | "important">]} /></div></div><div className="rounded-lg bg-primary/5 p-3"><p className="mb-1.5 text-xs text-primary">Proposed</p><div className="text-sm leading-relaxed"><DisplayValue value={field === "status" ? taskStatusNames[change?.value as keyof typeof taskStatusNames] : field === "urgent" || field === "important" ? axisName(change?.value as boolean | null) : change?.value} /></div></div></div></div>)}</div>
     {update && <div className="space-y-5 border-t border-border p-4">
       {update.omittedReportedTime && <p role="note" className="text-xs text-muted-foreground">Reported time was automatically excluded because {update.omittedReportedTime.reason === "already_reported" ? "this session was already reported" : update.omittedReportedTime.reason === "recorded_in_conversation" ? "time for this work was already entered from the conversation" : "the day total changed after the estimate"}. Your current reported time is preserved.</p>}
-      {update.extraction.reportedTime && update.reportedTimeContext && <section aria-label="Reported time proposal" className="rounded-lg border border-primary/20 bg-primary/5 p-3">
+      {update.extraction.reportedTime?.minutes === 0 && <section aria-label="Reported time excluded" className="rounded-lg border border-border p-3">
+        <h3 className="text-sm font-medium">Reported time: 0 minutes</h3>
+        <p className="mt-2 text-sm">{update.extraction.reportedTime.reason}</p>
+      </section>}
+      {!!update.extraction.reportedTime?.minutes && update.reportedTimeContext && <section aria-label="Reported time proposal" className="rounded-lg border border-primary/20 bg-primary/5 p-3">
         <h3 className="text-sm font-medium">{pending ? selection.checkbox("reportedTime", "Reported time") : "Reported time" + partOutcome(proposal.partReview, "reportedTime")}</h3>
         <p className="mt-2 text-sm">{update.reportedTimeContext.date}: {formatMinutes(update.reportedTimeContext.beforeMinutes)} → {formatMinutes((update.reportedTimeContext.beforeMinutes ?? 0) + update.extraction.reportedTime.minutes)}</p>
         <p className="mt-1 text-sm">Add {formatMinutes(update.extraction.reportedTime.minutes)} for this session.</p>
@@ -794,6 +798,7 @@ function Work({ dossier, refresh, showProposals, discussionId, initialSessionId 
         <details className="mt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Starting point</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{session.objective}</p></details>
         {!conversation && <details className="mt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Acceptance criteria · {session.criteria.length}</summary><ol className="mt-2 list-inside list-decimal space-y-1 text-sm">{session.criteria.map((c, i) => <li key={i}>{c}</li>)}</ol></details>}
         {conversation && session.status === "working" && <p className="mt-3 text-xs text-muted-foreground">You can keep talking. Finish session stops the current response and starts a review of the conversation. The model is selected automatically, with Sol and Sonnet preferred.</p>}
+        {session.reportedTimeMode === "zero" && <p role="note" className="mt-3 text-sm text-muted-foreground">Finished without time: 0 reported minutes for this session. Existing reported time is unchanged.</p>}
         {conversation && ["collecting", "review_starting", "reviewing"].includes(session.status) && <p className="mt-3 text-sm text-muted-foreground">{session.extractionRepair ? `Refining records from the conversation. Attempt ${session.extractionRepair.attempt} of ${Math.min(2, session.maximumRepairs)}. Proposals will appear here.` : "Saving the conversation outcome. Dossier and knowledge proposals will appear here."}</p>}
         {session.error && <div className="mt-4"><ErrorNotice error={session.error} /></div>}
         {session.review && <div className="mt-4 space-y-2 border-t border-border pt-3">{session.review.criteria.map((c) => <div key={c.index} className="flex items-start gap-2 text-sm"><Icon name={c.passed ? "Check" : "AlertCircle"} className={cn("mt-0.5 size-4 shrink-0", c.passed ? "text-primary" : "text-destructive")} /><div><p>{session.criteria[c.index]}</p><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{c.reason}</p></div></div>)}</div>}
@@ -1146,7 +1151,7 @@ export default definePluginApp((app) => {
   app.slots.experimental_threadHeaderAction({ id: "proposal", title: "247C proposal", component: ThreadProposalAction });
   app.slots.experimental_threadHeaderAction({ id: "source", title: "247C primary source", component: ThreadSourceAction });
   app.slots.experimental_threadHeaderAction({ id: "reported", title: "247C reported today", component: ThreadReportedAction });
-  app.slots.experimental_threadHeaderAction({ id: "pause", title: "Pause session", component: ThreadPauseAction });
+  app.slots.experimental_threadHeaderAction({ id: "finish-without-time", title: "Finish without time", component: ThreadFinishWithoutTimeAction });
   app.slots.experimental_threadHeaderAction({ id: "session", title: "247C session", component: ThreadSessionAction });
   app.slots.experimental_threadHeaderAction({ id: "pinned-files", title: "Pinned files", component: ThreadPinnedFiles });
 });

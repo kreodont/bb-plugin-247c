@@ -219,13 +219,16 @@ export class DayPlanning {
       const dossier = this.repo.kernel.getDossier(item.taskId!);
       const onDay = (at: string) => Number.isFinite(Date.parse(at)) && localDay(new Date(at), this.timeZone) === item.date;
       const facts = dossier.facts.filter(f => onDay(f.occurredAt));
-      const sessions = this.repo.sessions(item.taskId!).filter(s => onDay(s.finishedAt ?? s.updatedAt));
+      const taskSessions = this.repo.sessions(item.taskId!);
+      const sessions = taskSessions.filter(s => onDay(s.finishedAt ?? s.updatedAt));
       const candidate = { ...item, title: dossier.task.title, summary: dossier.projection.summary?.slice(0, 4000) ?? null,
         workContext: {
           date: item.date,
+          timeExcludedSessions: taskSessions.filter(s => s.reportedTimeMode === "zero").map(s => ({ id: s.id, threadId: s.workerThreadId, reportedMinutes: 0 })),
           acceptedFacts: facts.slice(-20).map(f => ({ id: f.id, kind: f.kind, text: f.text.slice(0, 1500), occurredAt: f.occurredAt })),
           // Session results are evidence for estimation, not accepted task changes.
           sessions: sessions.slice(0, 5).map(s => ({ id: s.id, status: s.status, finishedAt: s.finishedAt,
+            ...(s.reportedTimeMode ? { reportedTimeMode: s.reportedTimeMode, reportedMinutes: 0 } : {}),
             objective: s.objective.slice(0, 1000), resultSummary: s.result?.summary.slice(0, 3000) ?? null,
             recordedFacts: (s.extraction?.facts ?? []).slice(0, 10).map(f => ({ kind: f.kind, text: f.text.slice(0, 1000) })) })),
           contextMayBeIncomplete: true,

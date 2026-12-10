@@ -1,3 +1,7 @@
+# 0.5.173
+
+Replace the Pause session header button with Finish without time. Record an explicit zero reported-time contribution while keeping the normal session review and task resolution. Enforce zero through retries and review discussions, preserve existing day totals and manual time, and show the choice without a redundant time approval. Historical paused sessions remain recoverable. No database migration is required.
+
 # 0.5.171
 
 Record content checksums when registering manual recovery databases. Local retention tolerates device-number changes after a restart only when the registered file metadata and checksum still match. Changed or unverified copies remain protected and are listed in the maintenance report. No database migration is required.

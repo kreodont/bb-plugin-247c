@@ -24,16 +24,19 @@ it("enables automatic work from its page and exposes a persistent off switch", a
   await slot.findByRole("button", { name: "Turn on" });
   expect(await f.harness.behavior.callRpc("automationState", {})).toMatchObject({ enabled: false });
 });
-it("pauses from the worker header in one click and hides the action during review", async () => {
+it.each([false, true])("finishes without time from the worker header and hides the action during review, compact=%s", async isCompactViewport => {
   const { f, rpc } = await setup(), task = await f.create();
   const session = sessionSchema.parse(await f.harness.behavior.callRpc("start", { ...f.startInput(task.id, task.revision), criteria: [] }));
   await f.idle(session.workerThreadId!, "Investigated the issue and saved the local findings.");
-  const slot = renderSlot(app.threadHeaderActions.find(action => action.id === "pause")!, { threadId: session.workerThreadId!, projectId: "proj_personal", isCompactViewport: false }, { rpc }); mounts.push(slot);
-  fireEvent.click(await slot.findByRole("button", { name: "Pause session" }));
+  expect(app.threadHeaderActions.some(action => action.id === "pause")).toBe(false);
+  const slot = renderSlot(app.threadHeaderActions.find(action => action.id === "finish-without-time")!, { threadId: session.workerThreadId!, projectId: "proj_personal", isCompactViewport }, { rpc }); mounts.push(slot);
+  fireEvent.click(await slot.findByRole("button", { name: "Finish without time" }));
   await waitFor(() => expect(f.repo.session(session.id).status).toBe("reviewing"));
-  await waitFor(() => expect(slot.queryByRole("button", { name: "Pause session" })).toBeNull());
+  await waitFor(() => expect(slot.queryByRole("button", { name: "Finish without time" })).toBeNull());
+  expect(f.repo.session(session.id)).toMatchObject({ finishMode: "resolve", reportedTimeMode: "zero" });
   expect(f.repo.kernel.getTask(task.id).status).toBe("open");
-  expect(await f.harness.behavior.callRpc("automationState", {})).toMatchObject({ paused: [{ taskId: task.id }] });
+  expect(await f.harness.behavior.callRpc("automationState", {})).toMatchObject({ paused: [] });
+  expect(f.repo.db.prepare("SELECT count(*) AS count FROM day_items").get()).toEqual({ count: 0 });
 });
 
 it("shows a ready session as waiting for the user to finish", async () => {
@@ -44,5 +47,5 @@ it("shows a ready session as waiting for the user to finish", async () => {
   const slot = renderSlot(app.navPanels[0], { subPath: "automatic" }, { rpc }); mounts.push(slot);
   await slot.findByText(/Ready for you to finish/);
   expect(slot.queryByText(/^Finishing/)).toBeNull();
-  expect(slot.getByText(/Sessions stay open until you choose Finish session or Pause session/)).toBeTruthy();
+  expect(slot.getByText(/Sessions stay open until you choose Finish session or Finish without time/)).toBeTruthy();
 });

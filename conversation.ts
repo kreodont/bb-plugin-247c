@@ -1,5 +1,5 @@
 import { checkReportedTimeReview } from "./reported-time-review.js";
-import { FINISH_PENDING_REF, finishDecisionEvidence } from "./finish-mode.js";
+import { FINISH_PENDING_REF, FINISH_WITHOUT_TIME_REF, finishDecisionEvidence, zeroReportedTime } from "./finish-mode.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { extractionSchema, type Dossier, type Extraction, type Session, type Transcript } from "./contracts.js";
 import type { ProposalEvidence } from "./core/types.js";
@@ -115,7 +115,7 @@ export function reportedTimeEvidence(transcript: Transcript, context: Session["r
     messageRefsByDate: days, undatedMessageRefs };
 }
 
-export function validateExtraction(value: unknown, transcript: Transcript, timeContext?: Session["reportedTimeContext"], taskStatus?: Dossier["task"]["status"], finishMode?: Session["finishMode"], acceptedFacts: Dossier["facts"] = []): Extraction {
+export function validateExtraction(value: unknown, transcript: Transcript, timeContext?: Session["reportedTimeContext"], taskStatus?: Dossier["task"]["status"], finishMode?: Session["finishMode"], acceptedFacts: Dossier["facts"] = [], reportedTimeMode?: Session["reportedTimeMode"]): Extraction {
   // Pause never asks for a task-status decision. Remove even a malformed status
   // before schema validation, while preserving validation of all useful output.
   if (finishMode === "pause" && value && typeof value === "object" && !Array.isArray(value)) {
@@ -128,11 +128,15 @@ export function validateExtraction(value: unknown, transcript: Transcript, timeC
   // The accepted source owns the current projection; an older chat must not
   // overwrite it when its work and time are recorded afterwards.
   if (finishMode === "source" && value && typeof value === "object" && !Array.isArray(value)) value = { ...value, changes: null };
+  // The explicit UI choice wins even if a recorder estimates time or omits it.
+  // This is a fixed per-session contribution, never a replacement daily total.
+  if (reportedTimeMode === "zero" && value && typeof value === "object" && !Array.isArray(value)) value = { ...value, reportedTime: zeroReportedTime(), reportedTimeOmission: null };
   const extraction = extractionSchema.parse(value);
   if (finishMode === "resolve" && !["done", "waiting"].includes(extraction.changes?.status?.value ?? "")) {
-    throw new PolicyError("Finish session requires the recorder to choose changes.status=done or waiting. Pause is the separate action that leaves the task open. Explain the result and return the complete corrected review; do not ask the user to choose.");
+    throw new PolicyError("Finish session requires the recorder to choose changes.status=done or waiting. Explain the result and return the complete corrected review; do not ask the user to choose.");
   }
   for (const [field, change] of Object.entries(extraction.changes ?? {})) {
+    if (change?.evidenceRefs.includes(FINISH_WITHOUT_TIME_REF)) throw new PolicyError("Finish without time supports only a zero reported-time contribution, never task changes.");
     if (change?.evidenceRefs.includes(FINISH_PENDING_REF) && !(finishMode === "resolve" && ["open", "waiting"].includes(taskStatus ?? "") && field === "status" && change.value === "waiting")) throw new PolicyError("The session finish decision supports only pending status, never completion or other changes.");
   }
   const messages = new Map(transcript.messages.map((m) => [m.ref, m]));
@@ -166,8 +170,8 @@ export function validateExtraction(value: unknown, transcript: Transcript, timeC
   for (const entry of extraction.knowledge) {
     if (entry.evidenceRefs.some((ref) => !factRefs.has(ref))) throw new PolicyError("The knowledge entry references a missing conversation fact.");
   }
-  if (extraction.reportedTime && timeContext?.alreadyReported) throw new PolicyError("Time for this session was already accepted. Return reportedTime:null; do not count it again.");
-  if (extraction.reportedTime && extraction.reportedTime.evidenceRefs.some(ref => !factRefs.has(ref))) {
+  if (extraction.reportedTime?.minutes && timeContext?.alreadyReported) throw new PolicyError("Time for this session was already accepted. Return reportedTime:null; do not count it again.");
+  if (extraction.reportedTime && extraction.reportedTime.evidenceRefs.some(ref => !factRefs.has(ref) && !(reportedTimeMode === "zero" && ref === FINISH_WITHOUT_TIME_REF))) {
     throw new PolicyError("The reported-time estimate references a missing conversation fact.");
   }
   checkReportedTimeReview(extraction, transcript, timeContext, acceptedFacts);
