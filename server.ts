@@ -446,12 +446,15 @@ export default async function plugin(bb: BbPluginApi) {
     }
     const reviewer = role === "reviewer";
     const worker = role === "worker";
+    const finishedChat = worker && runtime.finishedChat(context.thread.id);
     const conversation = session?.mode === "conversation";
     const emptyChat = worker && session && (repo.sessionRequest(session.id) as { emptyChat?: boolean }).emptyChat;
     const freshContext = worker && conversation && session && ["starting", "working"].includes(session.status)
       ? currentTaskInstructions(session, acceptedWorkerContext(repo, session.taskId)) : "";
-    const workerGuide = worker && session
-      ? [conversation ? "" : draftTimingGuide, freshContext, emptyChat ? emptyChatInstructions(session, configuration.automaticProcessing) : "", configuration.automaticProcessing && conversation ? automaticWorkGuide : "", replyVerificationGuide, draftDestinationGuide].filter(Boolean).join("\n\n") : "";
+    const workerGuide = finishedChat
+      ? [`The recorded 247C session ${finishedChat.id} for task ${finishedChat.taskId} has ended. The user may continue this same chat for explanations, learning and explicitly requested work. The saved transcript, review and reported-time proposal are frozen; later messages are not added to them. Earlier automatic-work instructions no longer apply to this finished session. Do not reopen or finish it, resume its automated work, or claim that follow-up results have been recorded. Read c247_read for current accepted task context when relevant. To record corrections to the review, use Discuss review; to record new task work, use a new 247C session. Opening or continuing this chat does not reopen the task.`, replyVerificationGuide, draftDestinationGuide].join("\n\n")
+      : worker && session
+        ? [conversation ? "" : draftTimingGuide, freshContext, emptyChat ? emptyChatInstructions(session, configuration.automaticProcessing) : "", configuration.automaticProcessing && conversation ? automaticWorkGuide : "", replyVerificationGuide, draftDestinationGuide].filter(Boolean).join("\n\n") : "";
     const timeTools = ["c247_day", "c247_plan_add", "c247_time_edit", "c247_plan_move", "c247_time_report"];
     return { skills: [], tools: reviewer ? [] : worker ? ["c247_read", "c247_knowledge", ...timeTools, ...(conversation ? [] : ["c247_submit_result"])] : ["c247_tasks", "c247_read", "c247_knowledge", "c247_create", "c247_propose", "c247_sync_status", "c247_sync_start", ...timeTools],
       ...(reviewer || worker || localInstructions ? { instructions: instructions(reviewer ? "This is a separate 247C recording/review session. Use only the supplied snapshots. Do not invoke tools or delegate. Return the requested JSON." : workerGuide) } : {}) };

@@ -373,6 +373,9 @@ export class Repository {
     const row = this.db.prepare("SELECT value_json FROM session_transcripts WHERE session_id=?").get(sessionId) as Row | undefined;
     return row ? transcriptSchema.parse(JSON.parse(String(row.value_json))) : null;
   }
+  hasTranscript(sessionId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM session_transcripts WHERE session_id=?").get(sessionId));
+  }
   saveSessionUpdate(session: Session, proposalId: string, extraction: Extraction) {
     const transcript = this.transcript(session.id);
     const cited = new Set(extraction.facts.flatMap((f) => f.citations.map((c) => c.messageRef)));
