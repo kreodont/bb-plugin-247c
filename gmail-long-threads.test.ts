@@ -10,6 +10,9 @@ const quote = "The retention ratio needs investigation.";
 const until = "2026-09-30T07:00:00.000Z";
 const run: SyncRun = { id: "large-mail-test", status: "starting", threadId: null, provider: "codex", model: "test", startedAt: until, finishedAt: null, until, manualSince: null,
   ranges: syncRanges({ gmail: null, slack: null, jira: null }, null, until), reports: [], error: null, suggestions: 0, duplicates: 0, fingerprint: "test" };
+// The initial interval covers three calendar dates after timezone expansion,
+// with an unread search and a filtered search for each date.
+const searchCalls = 6;
 const dossiers = [{ task: { status: "open" }, sourceRef: `https://mail.google.com/mail/u/0/#inbox/${threadId}` }] as unknown as Parameters<typeof collectSources>[1];
 type Message = { id: string; threadId: string; date: string; plaintextBody?: string };
 function message(id: string, date: string, plaintextBody: string): Message { return { id, threadId, date, plaintextBody }; }
@@ -54,7 +57,7 @@ it("retains a large full response as citable parts without redownloading any mes
   expect(failed).toMatchObject({ completed: false, truncated: true });
   expect(report.callRefs).not.toContain(failed.ref);
   expect(receipt.responsePart).toEqual({ callRef: failed.ref, messageId: "1a00000000000003" });
-  expect(bundle.calls.filter(c => !c.responsePart)).toHaveLength(3);
+  expect(bundle.calls.filter(c => !c.responsePart)).toHaveLength(searchCalls + 1);
   expect(Buffer.byteLength(JSON.stringify(sourceExportPage(bundle, 0), null, 2))).toBeLessThanOrEqual(24000);
 });
 
@@ -66,14 +69,14 @@ it("does not charge a discarded oversized response against the retained export b
 });
 
 it("does not spend call budget retaining already received messages", async () => {
-  const { report, bundle, reads } = await collect(messages(), { maxCalls: 3 });
+  const { report, bundle, reads } = await collect(messages(), { maxCalls: searchCalls + 1 });
   expect(reads).toEqual([]);
   expect(report.status).toBe("complete");
   expect(contents(bundle)).toHaveLength(3);
 });
 
 it("preserves the newest recovered reply and reports incomplete coverage when fallback hits the call limit", async () => {
-  const { report, bundle, reads } = await collect(messages(), { maxCalls: 4, metadataOnly: true });
+  const { report, bundle, reads } = await collect(messages(), { maxCalls: searchCalls + 2, metadataOnly: true });
   expect(reads).toEqual(["1a00000000000003"]);
   expect(contents(bundle)[0].body).toBe(quote);
   expect(report.status).toBe("partial");
@@ -107,7 +110,7 @@ it("fetches only the missing body, while preserving the other complete messages"
 
 it("keeps available older bodies when a missing new body cannot be fetched", async () => {
   const input = messages().map(m => m.id === "1a00000000000003" ? { ...m, plaintextBody: undefined } : m);
-  const { report, bundle, reads } = await collect(input, { maxCalls: 3 });
+  const { report, bundle, reads } = await collect(input, { maxCalls: searchCalls + 1 });
   expect(reads).toEqual([]);
   expect(report.status).toBe("partial");
   expect(contents(bundle).map(m => m.id)).toEqual(["1a00000000000002", threadId]);

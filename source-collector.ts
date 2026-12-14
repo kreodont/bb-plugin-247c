@@ -148,6 +148,7 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
   const calls: SourceCall[] = [], documents: SourceDocument[] = [];
   const recoveredCalls = new Set<string>();
   const callProblems = new Map<string, string>();
+  const callFailures = new Map<string, ReturnType<typeof sourceThrownFailure>>();
   const problems: Record<SyncSource, string[]> = { gmail: [], slack: [], jira: [] };
   const scanned = { gmail: 0, slack: 0, jira: 0 };
   const contextText = JSON.stringify([dossiers.filter(d => isLiveTask(d.task.status)), options.pendingCandidates ?? []]);
@@ -279,6 +280,7 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
         return data;
       }
       if (!completed || truncated) {
+        if (failure) callFailures.set(ref, failure);
         const detail = `${tool}${target ? ` (${target})` : ""}: ${truncated ? "response too large" : failure ? failure.message.slice(0, 400) : !shapeOk ? "unrecognized source response format" : sourceError(output).slice(0, 400)}`;
         callProblems.set(ref, detail); error(source, detail);
         return null;
@@ -287,6 +289,7 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
       progress(source, full ? "Reading full threads and linked issues" : "Loading the list of changes");
       return data;
     } catch (cause) {
+      if (!signal.aborted) callFailures.set(ref, sourceThrownFailure(cause));
       const message = signal.aborted ? stoppedMessage(source) : sourceError(cause);
       calls.push({ ref, source, tool: `${source}.${tool}`, args, output: message, completed: false, truncated: false, read: full });
       const detail = `${tool}${target ? ` (${target})` : ""}: ${message}`;
@@ -379,11 +382,24 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
   async function readGmail() {
     const fetchThread = async (id: string) => {
       let threadId = gmailThreads.get(id) ?? id;
+      let missingMessageRef: string | undefined;
       if (!searchedGmail.has(id) && !gmailThreads.has(id)) {
+        const first = calls.length;
         const message = await call("gmail", "get_message", { messageId: id, messageFormat: "METADATA_ONLY" });
-        if (!message) { read.gmail.add(id); return; }
-        threadId = message.threadId;
-        gmailThreads.set(id, threadId);
+        if (message) {
+          threadId = message.threadId;
+          gmailThreads.set(id, threadId);
+        } else {
+          const failed = calls.slice(first).find(c => c.tool === "gmail.get_message" && (c.args as Json).messageId === id && !c.completed && !c.truncated);
+          const failure = failed && callFailures.get(failed.ref);
+          // Gmail permalinks can contain a thread ID whose first message no
+          // longer exists. Only a missing message justifies trying that ID as
+          // a thread; permission, quota and transport errors stay unresolved.
+          if (!failed || !failure || !(failure.status === 404 || failure.status === undefined && /^Requested entity was not found\.?$/i.test(failure.message))) {
+            read.gmail.add(id); return;
+          }
+          missingMessageRef = failed.ref;
+        }
       }
       const alreadyRead = read.gmail.has(threadId);
       read.gmail.add(id);
@@ -391,6 +407,12 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
       read.gmail.add(threadId);
       const data = await call("gmail", "get_thread", { threadId, messageFormat: "PLAIN_TEXT" }, true);
       if (data && Array.isArray(data.messages)) {
+        if (missingMessageRef && data.id === threadId && calls.some(c => c.tool === "gmail.get_thread" && !c.responsePart && (c.args as Json).threadId === threadId
+          && (c.completed && !c.truncated || recoveredCalls.has(c.ref)))) {
+          recoveredCalls.add(missingMessageRef);
+          const detail = callProblems.get(missingMessageRef);
+          if (detail) problems.gmail = problems.gmail.filter(p => p !== detail);
+        }
         for (const message of data.messages) {
           if (typeof message.id === "string") gmailThreads.set(message.id, threadId);
         }

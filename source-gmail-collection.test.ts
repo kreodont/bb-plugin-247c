@@ -4,6 +4,7 @@ import { collectSources } from "./source-collector.js";
 import type { SourceConnections } from "./source-connectors.js";
 import type { SyncRun } from "./contracts.js";
 import type { TaskDossier } from "./core/types.js";
+import { validateSyncReports } from "./source-sync.js";
 
 const since = "2026-12-01T11:00:12Z", until = "2026-12-01T15:00:10Z";
 function run(): SyncRun {
@@ -123,4 +124,97 @@ it("stops a long daily search at the call budget without claiming the remaining 
   expect(searches).toBe(4);
   expect(bundle.reports[0]).toMatchObject({ status: "partial", paginationComplete: false });
   expect(bundle.reports[0].detail).toContain("before all calendar days were checked");
+});
+
+const linkedId = "abcdef0123456789", messageId = "fedcba9876543210";
+const linkedDossiers = [{ task: { status: "open" }, summary: `https://mail.google.com/mail/u/0/#all/${linkedId}` }] as unknown as TaskDossier[];
+const missingMessage = () => ({ ...response({ text: "Requested entity was not found." }), isError: true });
+const linkedThread = (id = linkedId) => ({ id, messages: [
+  { id: messageId, threadId: id, date: "2026-12-01T10:00:00Z", plaintextBody: "Earlier linked conversation" },
+] });
+
+it.each(["response", "exception", "http404", "large"])("reads a linked Gmail thread after a missing message (%s)", async (mode) => {
+  const reads: string[] = [];
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call(tool, args) {
+      if (tool === "search_threads") return response({});
+      reads.push(`${tool}:${args.messageId ?? args.threadId}`);
+      if (tool === "get_message") {
+        if (mode === "exception") throw new Error("Requested entity was not found.");
+        if (mode === "http404") return { ...response({ error: "Not Found", statusCode: 404 }), isError: true };
+        return missingMessage();
+      }
+      const thread = linkedThread();
+      if (mode === "large") {
+        thread.messages[0].plaintextBody = "Earlier context. ".repeat(50_000);
+        thread.messages.push({ ...thread.messages[0], id: "fedcba9876543211", plaintextBody: "Another message. ".repeat(50_000) });
+      }
+      return response(thread);
+    } },
+  };
+  const bundle = await collectSources(run(), linkedDossiers, { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity });
+  expect(reads).toEqual([`get_message:${linkedId}`, `get_thread:${linkedId}`]);
+  expect(bundle.documents).toHaveLength(mode === "large" ? 2 : 1);
+  expect(JSON.parse(bundle.documents[0].content).messages[0].id).toBe(messageId);
+  const missing = bundle.calls.find(c => c.tool === "gmail.get_message")!;
+  expect(missing.completed).toBe(false);
+  expect(bundle.reports[0].callRefs).not.toContain(missing.ref);
+  expect(validateSyncReports(bundle.reports, bundle.calls, linkedDossiers)[0]).toMatchObject({ status: "complete", paginationComplete: true, linkedTasksChecked: true });
+});
+
+it.each(["missing", "wrong-thread", "malformed", "oversized-message", "partial-large", "budget"])("preserves the gap when the Gmail thread fallback is incomplete (%s)", async (mode) => {
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call(tool) {
+      if (tool === "search_threads") return response({});
+      if (tool === "get_message" || mode === "missing") return missingMessage();
+      if (mode === "malformed") return response({ id: linkedId });
+      const thread = linkedThread(mode === "wrong-thread" ? messageId : linkedId);
+      if (mode === "oversized-message") thread.messages[0].plaintextBody = "Earlier context. ".repeat(200_000);
+      if (mode === "partial-large") thread.messages.push({ ...thread.messages[0], id: "fedcba9876543211", plaintextBody: "Another message. ".repeat(200_000) });
+      return response(thread);
+    } },
+  };
+  const bundle = await collectSources(run(), linkedDossiers, { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity, ...(mode === "budget" ? { maxCalls: 3 } : {}) });
+  expect(bundle.reports[0]).toMatchObject({ status: "partial", paginationComplete: false, linkedTasksChecked: false });
+  expect(bundle.reports[0].detail).toContain("Requested entity was not found.");
+  expect(bundle.reports[0].callRefs).toContain(bundle.calls.find(c => c.tool === "gmail.get_message")!.ref);
+});
+
+it.each([
+  { text: "Permission denied", statusCode: 403 },
+  { text: "Requested entity was not found.", statusCode: 403 },
+  { text: "Too many requests", statusCode: 429 },
+  { text: "Service unavailable", statusCode: 503 },
+])("does not reinterpret Gmail errors as thread IDs: $statusCode $text", async (failure) => {
+  let threadsRead = 0;
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call(tool) {
+      if (tool === "search_threads") return response({});
+      if (tool === "get_thread") { threadsRead++; return response(linkedThread()); }
+      return { ...response(failure), isError: true };
+    } },
+  };
+  const bundle = await collectSources(run(), linkedDossiers, { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity, retryDelayMs: () => 0 });
+  expect(threadsRead).toBe(0);
+  expect(bundle.reports[0].status).toBe("partial");
+});
+
+it("resolves a Gmail message permalink to its different canonical thread ID", async () => {
+  const reads: string[] = [];
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call(tool, args) {
+      if (tool === "search_threads") return response({});
+      reads.push(`${tool}:${args.messageId ?? args.threadId}`);
+      return response(tool === "get_message" ? { id: linkedId, threadId: messageId } : {
+        id: messageId, messages: [{ id: linkedId, threadId: messageId, date: since, plaintextBody: "Linked message" }],
+      });
+    } },
+  };
+  const bundle = await collectSources(run(), linkedDossiers, { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity });
+  expect(reads).toEqual([`get_message:${linkedId}`, `get_thread:${messageId}`]);
+  expect(validateSyncReports(bundle.reports, bundle.calls, linkedDossiers)[0].status).toBe("complete");
 });
