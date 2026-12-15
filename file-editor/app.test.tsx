@@ -9,6 +9,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const editor = vi.hoisted(() => ({
   getValue: vi.fn(() => "fixture"),
+  getPosition: vi.fn(() => ({ lineNumber: 1, column: 1 })),
   setValue: vi.fn(),
   setSelection: vi.fn(),
   revealRangeInCenter: vi.fn(),
@@ -80,12 +81,13 @@ function mount(
   reveal: (input: unknown) => unknown = () => ({ opened: true }),
   path = base.path,
   tree: () => unknown = () => ({ entries: [], root: "/fixture", truncated: false }),
+  editorAssets: () => unknown = () => ({ baseUrl: "/assets", expiresAtMs: 99999 }),
 ) {
   return renderSlot(
     registration,
     { ...base, path, experimental_lineRange: range },
     {
-      rpc: { editorAssets: () => ({ baseUrl: "/assets", expiresAtMs: 99999 }), editorRead: read, editorWrite: write, editorReveal: reveal, editorTree: tree },
+      rpc: { editorAssets, editorRead: read, editorWrite: write, editorReveal: reveal, editorTree: tree },
     },
   );
 }
@@ -345,6 +347,98 @@ it.each(["report.diff", "changes.PATCH"])("opens %s as a navigable read-only rev
   expect(write).not.toHaveBeenCalled();
 });
 
+it("keeps identical names distinguishable in the compact selector and links by section", async () => {
+  const content = patch.replaceAll("file.ts", "src/a/index.ts").replace("other.md", "src/b/index.ts");
+  mount(range(7), () => ({ ...file, content }), undefined, undefined, "folders.diff");
+  const picker = await screen.findByLabelText("Changed file") as HTMLSelectElement;
+  expect(Array.from(picker.options, item => item.text)).toEqual(["index.ts — src/a", "index.ts — src/b"]);
+  expect(picker.title).toBe("src/b/index.ts");
+  expect(screen.getByTestId("bb-diff").dataset.path).toBe("src/b/index.ts");
+});
+
+it("follows repeated file links in the same tab without losing layout, rereading the file or starting Monaco", async () => {
+  const path = "walkthrough.diff";
+  const read = vi.fn(() => ({ ...file, content: patch, absolutePath: "/fixture/" + path }));
+  const write = vi.fn();
+  const slot = mount(range(7), read, write, undefined, path);
+  const go = (line: number) => slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(line)} />);
+  const current = () => screen.getByTestId("bb-diff").dataset;
+  await screen.findByText("2 files changed");
+  expect(current().path).toBe("other.md");
+  fireEvent.click(button("Split"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Wrap" }));
+  fireEvent.click(button("Previous file"));
+  expect(current().path).toBe("file.ts");
+  go(7);
+  await waitFor(() => expect(current()).toMatchObject({ path: "other.md", view: "split", overflow: "wrap" }));
+  const body = screen.getByTestId("bb-diff").parentElement!;
+  body.scrollTop = 90;
+  go(7);
+  await waitFor(() => expect(body.scrollTop).toBe(0));
+  go(1);
+  await waitFor(() => expect(current().path).toBe("file.ts"));
+  expect(create).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("copies the selected header link, opens Raw at it and keeps unsaved changes when another link arrives", async () => {
+  const path = "work.diff";
+  const write = vi.fn(), clipboard = vi.fn().mockResolvedValue(undefined);
+  const prior = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboard } });
+  try {
+    const slot = mount(null, () => ({ ...file, content: patch, absolutePath: "/folder/with space/" + path }), write, undefined, path);
+    await screen.findByText("2 files changed");
+    fireEvent.click(button("Next file"));
+    fireEvent.click(button("Copy file diff link"));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledWith("[other.md](</folder/with space/work.diff:7>)"));
+    fireEvent.click(button("Raw"));
+    await waitFor(() => expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(7))));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Auto-save" }));
+    changeContent(patch.replace("+second", "+local edit"));
+    slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(7)} />);
+    expect((await screen.findByTestId("bb-diff")).textContent).toContain("+local edit");
+    expect(button("Copy file diff link")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Unsaved changes")).toBeTruthy();
+    slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(1, 4)} />);
+    await waitFor(() => expect(editor.setSelection).toHaveBeenLastCalledWith(expect.objectContaining(range(1, 4))));
+    expect(screen.queryByTestId("bb-diff")).toBeNull();
+    expect(create).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    if (prior) Object.defineProperty(navigator, "clipboard", prior);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it("resolves the latest requested file while a patch is still loading", async () => {
+  const path = "latest.patch";
+  let release!: (value: typeof file) => void;
+  const pending = new Promise<typeof file>(resolve => { release = resolve; });
+  const slot = mount(range(3), () => pending, undefined, undefined, path);
+  slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(7)} />);
+  await act(async () => release({ ...file, content: patch }));
+  expect((await screen.findByTestId("bb-diff")).dataset.path).toBe("other.md");
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("honors a new file link while the raw editor for a previous target is starting", async () => {
+  const path = "slow.diff";
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const assets = vi.fn(async () => { await pending; return { baseUrl: "/assets", expiresAtMs: 99999 }; });
+  const slot = mount(range(3), () => ({ ...file, content: patch }), undefined, undefined, path, undefined, assets);
+  await waitFor(() => expect(assets).toHaveBeenCalledOnce());
+  slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(7)} />);
+  await act(async () => release());
+  expect((await screen.findByTestId("bb-diff")).dataset.path).toBe("other.md");
+  expect(editor.setSelection).not.toHaveBeenCalled();
+  fireEvent.click(button("Raw"));
+  expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(7)));
+  expect(create).toHaveBeenCalledOnce();
+});
+
 it("keeps raw edits on preview and reveals targeted patch lines in the same editor", async () => {
   const path = "draft.diff";
   const write = vi.fn();
@@ -357,8 +451,8 @@ it("keeps raw edits on preview and reveals targeted patch lines in the same edit
   expect(screen.getByLabelText("Unsaved changes")).toBeTruthy();
   fireEvent.click(button("Next file"));
   expect(screen.getByTestId("bb-diff").textContent).toContain("+updated");
-  slot.lifecycle.rerender(<Component {...base} source={{ ...base.source }} path={path} experimental_lineRange={range(7)} />);
-  await waitFor(() => expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(7))));
+  slot.lifecycle.rerender(<Component {...base} source={{ ...base.source }} path={path} experimental_lineRange={range(8)} />);
+  await waitFor(() => expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(8))));
   expect(screen.queryByTestId("bb-diff")).toBeNull();
   expect(screen.getByRole("checkbox", { name: "Auto-save" })).toHaveProperty("checked", false);
   expect(create).toHaveBeenCalledOnce();

@@ -1,11 +1,21 @@
-import { Component, useMemo, useState, type ReactNode } from "react";
+import { Component, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { experimental_Diff as Diff } from "@get-bb/plugin-sdk/app";
-import { parsePatch, type PatchFile } from "../lib/patch.js";
+import { patchFileLink, type PatchFile, type PatchPreview } from "../lib/patch.js";
+import { copy } from "../lib/editor-commands.js";
 import { cn } from "../lib/utils.js";
 import { ChangeCount, controlStyle, DiffModes, DiffNavigation, useDiffView } from "./DiffControls.js";
 
 function label(file: PatchFile) {
   return file.oldPath ? file.oldPath + " → " + file.path : file.path;
+}
+
+// A narrow native select clips the end. Show the name first and keep
+// the directory in the menu to distinguish files with identical names.
+function pickerLabel(file: PatchFile) {
+  const slash = Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\"));
+  const name = file.path.slice(slash + 1);
+  if (file.oldPath) return name + " — " + label(file);
+  return slash < 0 ? name : name + " — " + file.path.slice(0, slash);
 }
 
 class DiffBoundary extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
@@ -14,20 +24,35 @@ class DiffBoundary extends Component<{ children: ReactNode; fallback: ReactNode 
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-export function PatchPanel({ content, path, onRaw }: {
-  content: string;
+export function PatchPanel({ preview, path, canCopy, onSelect, onRaw }: {
+  preview: PatchPreview;
   path: string;
+  canCopy: boolean;
+  onSelect: (index: number) => void;
   onRaw: (line: number) => void;
 }) {
-  const review = useMemo(() => parsePatch(content, path), [content, path]);
+  const { review, index, target } = preview;
   const layout = useDiffView();
   const { panel, width, view, wrap } = layout;
-  const [selected, setSelected] = useState(0);
   const [query, setQuery] = useState("");
   const files = "files" in review ? review.files : [];
-  const index = Math.min(selected, files.length - 1);
   const file = files[index];
+  const link = file && patchFileLink(path, file);
+  const body = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLButtonElement>(null);
   const wide = width >= 920 && files.length > 1;
+  // BB sends a fresh target object even on a repeated click in the same tab.
+  useLayoutEffect(() => {
+    if (!target) return;
+    setQuery("");
+    if (body.current) {
+      body.current.scrollTop = 0;
+      body.current.scrollLeft = 0;
+    }
+  }, [target]);
+  useLayoutEffect(() => {
+    activeRow.current?.scrollIntoView?.({ block: "nearest" });
+  }, [wide, index, target, query]);
   const search = query.trim().toLowerCase();
   const visible = files.map((item, position) => ({ item, position }))
     .filter(({ item }) => label(item).toLowerCase().includes(search));
@@ -59,7 +84,8 @@ export function PatchPanel({ content, path, onRaw }: {
                 <div className="min-h-0 overflow-y-auto">
                   {visible.length === 0 && <p className="p-2 text-muted-foreground">No matching files</p>}
                   {visible.map(({ item, position }) => (
-                    <button type="button" key={position} title={label(item)} onClick={() => setSelected(position)}
+                    <button type="button" key={position} title={label(item)} onClick={() => onSelect(position)}
+                      ref={position === index ? activeRow : undefined}
                       aria-current={position === index ? "true" : undefined}
                       className={cn("flex w-full cursor-pointer items-center gap-2 rounded-md p-1.5 text-left hover:bg-state-hover", position === index && "bg-state-hover font-medium")}>
                       <span className={cn("font-mono", item.kind === "Added" ? "text-success" : item.kind === "Deleted" ? "text-destructive" : "text-muted-foreground")}
@@ -76,24 +102,34 @@ export function PatchPanel({ content, path, onRaw }: {
                 <span className="rounded border border-border px-1 text-muted-foreground">{file.kind}</span>
                 {files.length > 1 && !wide ? (
                   <select value={index} aria-label="Changed file" title={label(file)}
-                    onChange={(event) => setSelected(Number(event.currentTarget.value))}
+                    onChange={(event) => onSelect(Number(event.currentTarget.value))}
                     className="h-6 min-w-24 flex-1 truncate bg-transparent font-mono">
-                    {files.map((item, position) => <option key={position} value={position}>{label(item)}</option>)}
+                    {files.map((item, position) => <option key={position} value={position}>{pickerLabel(item)}</option>)}
                   </select>
                 ) : (
-                  <bdi title={label(file)} className="min-w-20 flex-1 truncate font-mono">{label(file)}</bdi>
+                  <bdi dir="rtl" title={label(file)} className="min-w-20 flex-1 truncate text-left font-mono"><bdi>{label(file)}</bdi></bdi>
+                )}
+                {link && (
+                  <button type="button" disabled={!canCopy} aria-label="Copy file diff link"
+                    title={canCopy ? "Copy Markdown link to this file's diff" : "Save the patch to copy a file link"}
+                    className={cn(controlStyle, "w-6 px-0")}
+                    onClick={() => void copy(link, "File diff link copied")}>
+                    <svg viewBox="0 0 24 24" fill="none" className="size-3.5" aria-hidden>
+                      <path d="m9 15 6-6m-2 8-2 2a5 5 0 0 1-7-7l4-4a5 5 0 0 1 6-1m-4 10a5 5 0 0 0 6-1l4-4a5 5 0 0 0-7-7l-2 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                    </svg>
+                  </button>
                 )}
                 {files.length > 1 && (
                   <>
                     <ChangeCount {...file} />
                     <span className="text-muted-foreground tabular-nums">{index + 1} / {files.length}</span>
                     <DiffNavigation unit="file"
-                      previous={index > 0 ? () => setSelected(index - 1) : null}
-                      next={index < files.length - 1 ? () => setSelected(index + 1) : null} />
+                      previous={index > 0 ? () => onSelect(index - 1) : null}
+                      next={index < files.length - 1 ? () => onSelect(index + 1) : null} />
                   </>
                 )}
               </div>
-              <div key={index} className="min-h-0 min-w-0 flex-1 overflow-auto">
+              <div key={index} ref={body} className="min-h-0 min-w-0 flex-1 overflow-auto">
                 {file.binary || file.tooLarge ? (
                   <div className="flex items-center justify-center gap-2 p-5 text-muted-foreground" role="status">
                     {file.binary ? "Binary file changed." : "This file is too large to highlight."} {raw}

@@ -1,3 +1,11 @@
+# 0.5.176
+
+Open a file directly in a multi-file comparison from a BB chat link. Copy
+the selected file's Markdown link from the comparison header. Links to
+other patch lines and ranges still open Raw. Workers now link changed
+filenames in explanations and pull request walkthroughs, including read-only
+reviews. No database migration is required.
+
 # 0.5.175
 
 Compare an open file with its initial text, a disk snapshot or another file.

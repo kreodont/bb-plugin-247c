@@ -192,6 +192,9 @@ it("asks manual and automatic workers for scoped, verified comparison links", as
   expect(workerInstructions(session, f.repo.detail(session.taskId), undefined, true)).toContain(fileComparisonGuide);
   expect(fileComparisonGuide).toContain("$BB_THREAD_STORAGE");
   expect(fileComparisonGuide).toContain("[changes.diff](/absolute/path/changes.diff)");
+  expect(fileComparisonGuide).toContain("even read-only reviews");
+  expect(fileComparisonGuide).toContain("[file.go](/absolute/path/changes.diff:23)");
+  expect(fileComparisonGuide).toContain("1-based diff --git header line");
   expect(fileComparisonGuide).toContain("Exclude secrets, unrelated edits");
 });
 
@@ -226,7 +229,7 @@ it("upgrades a marker-only runtime even when the accepted version did not change
   f.repo.saveSession({ ...f.repo.session(session.id), workerContext: marker });
   expect(await dispatch(f, session)).toMatchObject({ action: "wait" });
   await refreshed(f, session);
-  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(5);
+  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(6);
   expect(f.repo.session(session.id).workerDossierRead).toBeUndefined();
   expect(f.harness.inspection.sdk.callsTo("threads.send")).toHaveLength(0);
 });
@@ -310,14 +313,14 @@ it("supplies accepted work and source links before the first empty-chat answer w
   expect(instructions).toContain("Check known sources before asking the user to paste them");
 });
 
-it.each([1, 2, 3, 4] as const)("refreshes version-%s snapshots with comparison guidance without losing the conversation", async briefVersion => {
+it.each([1, 2, 3, 4, 5] as const)("refreshes version-%s snapshots with file links without losing the conversation", async briefVersion => {
   const { f, session } = await setup();
   await f.idle(session.workerThreadId!, "Keep this history.");
   f.repo.saveSession({ ...f.repo.session(session.id), workerContext: { ...acceptedWorkerContext(f.repo, session.taskId), briefVersion } });
   const history = structuredClone(f.conversations.get(session.workerThreadId!));
   expect(await dispatch(f, session)).toMatchObject({ action: "wait" });
   await refreshed(f, session);
-  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(5);
+  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(6);
   expect(brief(f, session.workerThreadId!)).toContain(fileComparisonGuide);
   expect(brief(f, session.workerThreadId!)).toContain(draftTimingGuide);
   expect(brief(f, session.workerThreadId!)).toContain(instructionScopeGuide);

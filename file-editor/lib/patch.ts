@@ -14,6 +14,28 @@ export type PatchFile = {
 
 export type PatchReview = { files: PatchFile[]; additions: number; deletions: number } | { error: string };
 
+type Target = { startLineNumber: number; endLineNumber: number };
+export type PatchPreview = { review: PatchReview; index: number; target?: Target };
+
+// Only an exact, single-line section header is a file link. Other line
+// requests keep their original meaning, including ranges that cross files.
+export function patchPreview(review: PatchReview, target?: Target | null): PatchPreview | null {
+  if (!target) return { review, index: 0 };
+  if ("error" in review || target.startLineNumber !== target.endLineNumber) return null;
+  const index = review.files.findIndex(file => file.startLine === target.startLineNumber);
+  return index < 0 ? null : { review, index, target };
+}
+
+export function patchFileLink(path: string, file: Pick<PatchFile, "path" | "startLine">): string | null {
+  // Only the user-opened patch is a link destination. A path from its
+  // untrusted headers can supply the visible label, never the URL.
+  if (!path || /[<>\r\n]/.test(path)) return null;
+  const name = file.path.split(/[\\/]/).pop() || "File";
+  const label = name.replace(/[\x00-\x1f\x7f]/g, " ").replace(/[\\[\]*<>\x60]|(?<!\w)_|_(?!\w)/g, "\\$&");
+  const destination = path + ":" + file.startLine;
+  return "[" + label + "](" + (/[\s()]/.test(path) ? "<" + destination + ">" : destination) + ")";
+}
+
 export function isPatchPath(path: string) {
   return /\.(?:patch|diff)$/i.test(path);
 }
