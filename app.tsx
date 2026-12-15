@@ -5,6 +5,7 @@ import { SearchPage, prepareSearch } from "./search-ui.js";
 import { SearchShortcut } from "./search-shortcut.js";
 import { SourceConnectionDiagnostics } from "./source-diagnostics-ui.js";
 import { registerFileEditor } from "./file-editor/app.js";
+import { PatchWindowLinks } from "./file-editor/window-links.js";
 import { ChatIndicator } from "./chat-indicator.js";
 import { createReviewActivityIndicator, ReviewActivityIcon, ReviewReadyIcon, REVIEW_ACTIVITY_ICON, REVIEW_READY_ICON } from "./review-activity-ui.js";
 import { useReviewFailures, ReviewFailureBadge, ReviewFailureNotification, ReviewFailuresPage } from "./review-failures-ui.js";
@@ -1130,6 +1131,7 @@ function SidebarCount() {
 }
 export default definePluginApp((app) => {
   registerFileEditor(app);
+  app.slots.experimental_appOverlay({ id: "patch-window-links", component: PatchWindowLinks });
   app.slots.experimental_appOverlay({ id: "search-shortcut", component: SearchShortcut });
   const reviewActivity = createReviewActivityIndicator();
   app.experimental_icons.register({ name: REVIEW_ACTIVITY_ICON, component: ReviewActivityIcon });

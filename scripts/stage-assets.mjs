@@ -18,8 +18,9 @@
  * (`bb-plugin-build prepare-bundled`, which runs this), so
  * `dist/` is the only place these files can live.
  */
-import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { deflateRawSync } from "node:zlib";
 import path from "node:path";
 
 const pluginRoot = path.resolve(import.meta.dirname, "..");
@@ -103,3 +104,35 @@ const total = Object.values(editor.metafile.outputs).reduce(
 console.log(
   `monaco: built ${outDir} (${(total / 1024 / 1024).toFixed(2)} MB editor + worker)`,
 );
+
+// The standalone viewer has no BB session or network access. Include its
+// renderer, grammars and themes in one compressed, lazily opened asset.
+const reviewDir = path.join(pluginRoot, "dist", "patch-window");
+await mkdir(reviewDir, { recursive: true });
+const viewer = await esbuild.build({
+  ...shared, format: "iife", target: "safari17", write: false, metafile: true,
+  entryPoints: ["file-editor/window/viewer.tsx"],
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+if (viewer.outputFiles.length !== 1) throw new Error("Expected one standalone window bundle.");
+await writeFile(path.join(reviewDir, "viewer.deflate"), deflateRawSync(viewer.outputFiles[0].contents, { level: 9 }));
+await copyFile(path.join(pluginRoot, "file-editor/window/Review.swift"), path.join(reviewDir, "Review.swift"));
+
+// Keep the notices for the packages that actually contributed bytes.
+const packages = new Set();
+for (const [file, input] of Object.entries(Object.values(viewer.metafile.outputs)[0].inputs)) {
+  const parts = file.split("/");
+  const index = parts.lastIndexOf("node_modules");
+  if (index < 0 || !input.bytesInOutput) continue;
+  packages.add(parts.slice(0, index + (parts[index + 1].startsWith("@") ? 3 : 2)).join("/"));
+}
+const notices = [];
+for (const root of [...packages].sort()) {
+  const dir = path.join(pluginRoot, root);
+  const pkg = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8"));
+  const files = (await readdir(dir)).filter(name => /^(?:licen[cs]e|notice)(?:[.-]|$)/i.test(name)).sort();
+  if (!files.length) throw new Error("Missing viewer license for " + pkg.name);
+  notices.push(pkg.name + " " + pkg.version);
+  for (const name of files) notices.push((await readFile(path.join(dir, name), "utf8")).replace(/[ \t\r]+$/gm, "").trim());
+}
+await writeFile(path.join(reviewDir, "THIRD-PARTY-NOTICES.txt"), notices.join("\n\n") + "\n");

@@ -12,6 +12,7 @@ export const timeZoneSchema = z.string().min(1).max(100).refine(value => {
 export const excludedReviewModelsSchema = z.array(z.object({ providerId: z.string().min(1).max(200), model: z.string().min(1).max(200) }).strict()).max(100);
 export function parseExcludedReviewModels(value = "[]") { return excludedReviewModelsSchema.parse(JSON.parse(value)); }
 export const settingDescriptors = {
+    patchLinksInWindow: { type: "boolean", label: "Open diff links in a separate window", description: "On a local Mac, open patch reports from thread storage in a separate, read-only window. Turn this off to use the BB side panel.", default: true },
     automaticProcessing: { type: "boolean", label: "Automatic task work", description: "Accept new source proposals and review results except reported time. Start work chats with the configured account; external writes still require your approval. Enabling does not process the existing backlog.", default: false },
     automaticMaximumWorkers: { type: "number", label: "Automatic work: concurrent chats", default: 2, experimental_schema: z.number().int().min(1).max(5) },
     slackLinksInBrowser: { type: "boolean", label: "Open Slack sources in the browser", description: "Open Slack message links in BB chats and source buttons through the web route, avoiding the desktop-app launch page. Saved locally; original messages and source URLs are preserved.", default: false },
