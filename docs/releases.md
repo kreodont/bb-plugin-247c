@@ -1,7 +1,13 @@
+# 0.5.179
+
+Use **⌘F** to search the current file in the standalone Mac comparison
+window. **⌘S** no longer opens search. It still saves files in the BB editor.
+No database migration is required.
+
 # 0.5.178
 
-Press **⌘S** in the standalone Mac comparison window to find text in the
-current file. Search highlights matches in Split, Unified and Raw. Use
+Click the magnifying glass in the standalone Mac comparison window to find
+text in the current file. Search highlights matches in Split, Unified and Raw. Use
 **Enter** and **Shift+Enter** to move between matches and **Esc** to close
 the search bar. The BB editor keeps its save shortcut. No database migration
 is required.

@@ -121,7 +121,7 @@ final class Review: NSObject, NSWindowDelegate, WKNavigationDelegate {
 }
 let review = Review()
 editMenu.addItem(.separator())
-editMenu.addItem(withTitle: "Find in Diff…", action: #selector(Review.findInDiff(_:)), keyEquivalent: "s").target = review
+editMenu.addItem(withTitle: "Find in Diff…", action: #selector(Review.findInDiff(_:)), keyEquivalent: "f").target = review
 reviewWindow.delegate = review
 view.navigationDelegate = review
 view.loadHTMLString(html, baseURL: nil)

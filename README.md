@@ -382,7 +382,7 @@ The next file opens in the same window. Resize it or move it to another display.
 Use `[` and `]` for the previous and next files, or choose a name from the list.
 **Raw** in this window shows the selected file's patch as read-only text.
 
-Press **⌘S** or click the magnifying glass to find text in the current file.
+Press **⌘F** or click the magnifying glass to find text in the current file.
 Select a word first to use it as the query. Search ignores case, includes
 both sides of a change and counts shared lines once. **Enter** goes to the
 next match, **Shift+Enter** goes back and **Esc** closes the search bar.
