@@ -1,4 +1,4 @@
-import { Component, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { Component, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type RefObject } from "react";
 import type { experimental_Diff } from "@get-bb/plugin-sdk/app";
 import { patchFileLink, type PatchFile, type PatchPreview } from "../lib/patch.js";
 import { cn } from "../lib/utils.js";
@@ -25,7 +25,7 @@ class DiffBoundary extends Component<{ children: ReactNode; fallback: ReactNode 
 
 export type PatchDiffProps = ComponentProps<typeof experimental_Diff>;
 
-export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCopy, actions, showRaw }: {
+export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCopy, actions, showRaw, bodyRef }: {
   preview: PatchPreview;
   path: string;
   canCopy: boolean;
@@ -35,6 +35,7 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
   onCopy: (link: string) => void;
   actions?: ReactNode;
   showRaw?: boolean;
+  bodyRef?: RefObject<HTMLDivElement | null>;
 }) {
   const { review, index, target } = preview;
   const layout = useDiffView();
@@ -43,7 +44,8 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
   const files = "files" in review ? review.files : [];
   const file = files[index];
   const link = file && patchFileLink(path, file);
-  const body = useRef<HTMLDivElement>(null);
+  const localBody = useRef<HTMLDivElement>(null);
+  const body = bodyRef ?? localBody;
   const activeRow = useRef<HTMLButtonElement>(null);
   const wide = width >= 920 && files.length > 1;
   // BB sends a fresh target object even on a repeated click in the same tab.

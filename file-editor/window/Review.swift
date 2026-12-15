@@ -35,6 +35,12 @@ let html = """
   button { user-select: none }
   pre, p { margin: 0 }
   #root { height: 100vh; display: flex; overflow: hidden }
+  .find-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-basis: 100%; min-width: 0 }
+  .find-field { display: flex; align-items: center; gap: 8px; width: min(100%, 340px); min-width: 0;
+                padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px }
+  .find-field:focus-within { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring) }
+  .find-field input { outline: none; flex: 1; min-width: 0 }
+  .find-field [role=status] { color: var(--muted-foreground); font-variant-numeric: tabular-nums }
   output { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); padding: 8px 14px;
            border-radius: 8px; color: var(--surface-raised); background: var(--foreground); z-index: 99 }
 }
@@ -79,6 +85,11 @@ let titleObserver = view.observe(\.title, options: [.new]) { page, _ in
 }
 
 final class Review: NSObject, NSWindowDelegate, WKNavigationDelegate {
+    @objc func findInDiff(_ sender: Any?) {
+        reviewWindow.makeFirstResponder(view)
+        view.evaluateJavaScript("window.dispatchEvent(new Event('find-in-diff'))")
+    }
+
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { NSApp.terminate(nil) }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -109,6 +120,8 @@ final class Review: NSObject, NSWindowDelegate, WKNavigationDelegate {
     }
 }
 let review = Review()
+editMenu.addItem(.separator())
+editMenu.addItem(withTitle: "Find in Diff…", action: #selector(Review.findInDiff(_:)), keyEquivalent: "s").target = review
 reviewWindow.delegate = review
 view.navigationDelegate = review
 view.loadHTMLString(html, baseURL: nil)
