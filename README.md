@@ -376,6 +376,22 @@ one-based line of the file's `diff --git` header, or its `---` header for
 plain unified patches. Other lines and multi-line ranges open in **Raw**.
 Save any edits to the patch before copying a link.
 
+On a local Mac with Swift from Xcode or Command Line Tools, a plain click on a
+thread storage report or a file link inside it opens a separate 247C window.
+The next file opens in the same window. Resize it or move it to another display.
+Use `[` and `]` for the previous and next files, or choose a name from the list.
+**Raw** in this window shows the selected file's patch as read-only text.
+The window uses a local WebKit view with no network access. The plugin passes
+the saved report over a pipe. Closing the window or unloading 247C ends the viewer.
+
+Turn off **Open diff links in a separate window** in 247C settings to use the
+side panel by default. From the panel, **Open in separate window** opens the
+selected file from a saved thread report. The side panel still supports editing
+the patch. Other platforms, remote storage, explicit alternative file openers
+and unsupported reports retain normal BB navigation. From the thread that owns
+the report you can also run `bb 247c diff /absolute/path/review.diff --line 23`
+to open a file header directly.
+
 Developers: run `npm ci --include=dev` and `npm run build`. The build packages the
-lazy Monaco editor and its worker into `dist/monaco`; installations use those
-shipped assets and do not need a separate editor or a build toolchain.
+lazy Monaco editor and its worker into `dist/monaco` and the separate viewer
+into `dist/patch-window`. The editor itself uses shipped assets on every platform.

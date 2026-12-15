@@ -243,7 +243,7 @@ describe("Bounded work and independent review", () => {
 });
 
 it("uses only public BB APIs", async () => {
-  const result = await experimental_scanPublicSdkOnly(import.meta.dirname, { allow: [/^@modelcontextprotocol\/sdk\//, /^@get-bb\/plugin-sdk\/testing$/, /^@hugeicons\//, /^@radix-ui\//, /^@testing-library\//, /^vitest$/, /^react(?:-dom)?(?:\/|$)/, /^sonner$/, /^better-sqlite3$/, /^class-variance-authority$/, /^clsx$/, /^tailwind-merge$/, /^cron-parser$/, /^monaco-editor(?:\/|$)/, /^esbuild$/] });
+  const result = await experimental_scanPublicSdkOnly(import.meta.dirname, { allow: [/^@modelcontextprotocol\/sdk\//, /^@get-bb\/plugin-sdk\/testing$/, /^@hugeicons\//, /^@radix-ui\//, /^@testing-library\//, /^vitest$/, /^react(?:-dom)?(?:\/|$)/, /^sonner$/, /^better-sqlite3$/, /^class-variance-authority$/, /^clsx$/, /^tailwind-merge$/, /^cron-parser$/, /^monaco-editor(?:\/|$)/, /^esbuild$/, /^@pierre\/diffs\/react$/] });
   result.violations = result.violations.map(item => ({ ...item, file: item.file.replace(/\\/g, "/") }));
   // The only computed import loads our shipped Monaco bundle through a BB preview lease.
   const assetImport = { file: "file-editor/lib/monaco-loader.ts", reason: "dynamic-specifier", specifier: "/* @vite-ignore */ `${baseUrl}/editor.js`" };

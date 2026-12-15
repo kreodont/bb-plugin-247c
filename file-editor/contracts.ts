@@ -16,6 +16,14 @@ export const fileSchema = z
   .strict();
 
 export const editorRpcContract = defineRpcContract({
+  editorOpenReview: {
+    input: z.object({
+      path: z.string().min(1).max(16_384),
+      threadId: z.string().regex(/^thr_[a-zA-Z0-9_-]+$/).max(128),
+      line: z.number().int().min(1).max(100_000).nullable(),
+    }).strict(),
+    output: z.object({ opened: z.boolean() }),
+  },
   editorAssets: {
     input: z.null(),
     output: z.object({ baseUrl: z.string(), expiresAtMs: z.number() }),

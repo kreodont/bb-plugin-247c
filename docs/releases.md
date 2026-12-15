@@ -1,3 +1,12 @@
+# 0.5.177
+
+Open thread storage patch links in a separate, reusable window on local Macs
+with Swift installed. The window shows the selected file, supports split and
+unified layouts and keeps the chat visible. The viewer works offline and
+displays saved patches read-only. Turn off **Open diff links in a separate
+window** in 247C settings to keep links in the side panel. Links to other
+lines and ranges retain BB's normal behavior. No database migration is required.
+
 # 0.5.176
 
 Open a file directly in a multi-file comparison from a BB chat link. Copy

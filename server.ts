@@ -7,6 +7,7 @@ import { BacklogReview, backlogSubmitSchema } from "./backlog.js";
 import { retainSourcePayloads } from "./source-retention.js";
 import { TaskSearch } from "./search-index.js";
 import { createFileEditorHandlers } from "./file-editor/server.js";
+import { createReviewOpener } from "./file-editor/window/open.js";
 import { ExternalAnalysis } from "./external-analysis.js";
 import { scriptAnalysisResultSchema, scriptAnalysisSelectionInputSchema } from "./contracts.js";
 import { reviewFailures } from "./review-failures.js";
@@ -121,6 +122,7 @@ export default async function plugin(bb: BbPluginApi) {
   if (days.calendarState().status === "running") days.saveCalendarState({ ...days.calendarState(), status: "error", message: "The calendar check was interrupted. Run it again." });
   days.tick();
 
+  const openReview = createReviewOpener(bb);
   bb.rpc.register(rpcContract, {
     automationState: () => automatic.state(),
     automationSet: async ({ enabled }) => { await settings.experimental_set({ automaticProcessing: enabled }); configuration = await settings.get(); return automatic.state(); },
@@ -130,7 +132,7 @@ export default async function plugin(bb: BbPluginApi) {
     backlogStart: input => backlog.start(input),
     backlogStop: ({ runId }) => backlog.stop(runId),
     backlogResume: ({ runId }) => backlog.resume(runId),
-    ...createFileEditorHandlers(bb),
+    ...createFileEditorHandlers(bb, openReview),
     search: input => search.search(input),
     searchRetry: () => search.retry(),
     pinnedFiles: () => pinnedFiles.list(),
@@ -585,6 +587,7 @@ export default async function plugin(bb: BbPluginApi) {
   const usage = `247C — durable tasks, conversations and knowledge
 
   bb 247c local-patch [--json]
+  bb 247c diff <absolute-patch-path> [--line N] [--json]
   bb 247c list [--history] [--json]
   bb 247c show <task-id> [--json]
   bb 247c knowledge [query] [--offset N] [--id entry-id] [--json]
@@ -602,6 +605,7 @@ Use the 247C panel to approve, archive or finish sessions.
     name: "247c", summary: "Read 247C dossiers, record tasks, and submit pending proposals",
     commands: [
       { name: "local-patch", summary: "Show local settings patch location and consistency without account values", usage: "bb 247c local-patch [--json]" },
+      { name: "diff", summary: "Open a patch from this thread in a separate window on a local Mac", usage: "bb 247c diff <absolute-patch-path> [--line N] [--json]" },
       { name: "list", summary: "List task dossiers", usage: "bb 247c list [--history] [--json]" },
       { name: "show", summary: "Read a dossier and its evidence", usage: "bb 247c show <task-id> [--json]" },
       { name: "knowledge", summary: "Search conversation notes and imported documents", usage: "bb 247c knowledge [query] [--offset N] [--id entry-id] [--json]" },
@@ -632,6 +636,14 @@ Use the 247C panel to approve, archive or finish sessions.
             const path = patchPath(db.name), patch = path ? readPatch(path) : {};
             value = { path, mode: "managed", format: PATCH_FORMAT, settings: Object.keys(patch), matchesSettings: Object.entries(patch).every(([key, value]) => current[key as keyof typeof current] === value) };
           }
+        } else if (command === "diff" && (args.length === 1 || (args.length === 3 && args[1] === "--line"))) {
+          if (!ctx.threadId) throw new PolicyError("Open the diff from the thread that owns the report.");
+          const target = rpcContract.editorOpenReview.input.parse({
+            path: args[0], threadId: ctx.threadId, line: args.length === 3 ? Number(args[2]) : null,
+          });
+          const result = await openReview(target);
+          if (!result.opened) throw new PolicyError("Could not open this comparison. Check the thread storage path, file header line and local Mac window support.");
+          value = result;
         } else if (command === "sync" && args.length === 0) {
           const { candidates: _candidates, ...state } = sync.store.state(); value = state;
         } else if (command === "sync-ingest" && args.length === 1) {

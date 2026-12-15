@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type PluginAppBuilder,
+  experimental_Diff as Diff,
   experimental_useCodeTheme,
   useRpc,
   type PluginFileOpenerProps,
@@ -20,9 +21,11 @@ import { FileToolbar, type SaveIndicator } from "./components/FileToolbar.js";
 import { FileBrowser } from "./components/FileBrowser.js";
 import { ComparisonPanel } from "./components/ComparisonPanel.js";
 import { PatchPanel } from "./components/PatchPanel.js";
+import { OpenPatchWindow } from "./window-links.js";
 import { isPatchPath, parsePatch, patchPreview, type PatchPreview } from "./lib/patch.js";
 import {
   EDITOR_COMMANDS,
+  copy,
   type ActiveEditor,
   forgetEditor,
   isCommandAvailable,
@@ -343,6 +346,8 @@ function MonacoFileOpener({
   const ready = status.kind === "ready" && status.path === activePath && status.source === source ? status : null;
   const available = !!ready || !!deferred;
   const patch = isPatchPath(activePath);
+  const selectedFile = preview && "files" in preview.review ? preview.review.files[preview.index] : undefined;
+  const saved = saveState.kind === "clean" && !isRefreshing;
   const mode = preview !== null ? "patch" : comparing ? "compare" : "edit";
   const showEditor = (line?: number) => {
     if (deferred) return deferred(line);
@@ -370,7 +375,7 @@ function MonacoFileOpener({
         isPatch={patch}
         canSwitch={available && !isRefreshing && !pendingDiscard && pendingOpen === null}
         onSwitch={() => {
-          if (mode !== "edit") return showEditor(preview && "files" in preview.review ? preview.review.files[preview.index]?.startLine : undefined);
+          if (mode !== "edit") return showEditor(selectedFile?.startLine);
           if (!ready) return;
           if (patch) {
             const review = parsePatch(ready.active.editor.getValue(), activePath);
@@ -427,7 +432,9 @@ function MonacoFileOpener({
       />
       {available && preview !== null && (
         <PatchPanel key={activePath} path={displayPath} preview={preview} onRaw={showEditor}
-          canCopy={saveState.kind === "clean" && !isRefreshing}
+          Diff={Diff} onCopy={link => void copy(link, "File diff link copied")}
+          actions={selectedFile && <OpenPatchWindow path={displayPath} line={selectedFile.startLine} saved={saved} />}
+          canCopy={saved}
           onSelect={index => setPreview({ ...preview, index })} />
       )}
       {ready && comparing && (

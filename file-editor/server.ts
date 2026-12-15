@@ -6,6 +6,7 @@ import type { BbPluginApi, PluginRpcHandlers } from "@get-bb/plugin-sdk";
 import type { z } from "zod";
 import { editorRpcContract, sourceSchema } from "./contracts.js";
 import { editorHostContract } from "./host-contract.js";
+import { createReviewOpener } from "./window/open.js";
 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 
@@ -16,7 +17,7 @@ const ASSET_LEASE_TTL_MS = 60 * 60 * 1000;
 const ASSET_LEASE_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
 
-export function createFileEditorHandlers(bb: BbPluginApi): PluginRpcHandlers<typeof editorRpcContract> {
+export function createFileEditorHandlers(bb: BbPluginApi, openReview = createReviewOpener(bb)): PluginRpcHandlers<typeof editorRpcContract> {
   const host = bb.hosts.experimental_client({ contract: editorHostContract });
   let assetLease: { baseUrl: string; expiresAtMs: number } | null = null;
 
@@ -116,6 +117,7 @@ export function createFileEditorHandlers(bb: BbPluginApi): PluginRpcHandlers<typ
   }
 
   return {
+    editorOpenReview: openReview,
     editorAssets: () => assets(),
 
     async editorRead({ path: filePath, source, comparisonPath }) {

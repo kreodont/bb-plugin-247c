@@ -1,7 +1,6 @@
-import { Component, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { experimental_Diff as Diff } from "@get-bb/plugin-sdk/app";
+import { Component, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import type { experimental_Diff } from "@get-bb/plugin-sdk/app";
 import { patchFileLink, type PatchFile, type PatchPreview } from "../lib/patch.js";
-import { copy } from "../lib/editor-commands.js";
 import { cn } from "../lib/utils.js";
 import { ChangeCount, controlStyle, DiffModes, DiffNavigation, useDiffView } from "./DiffControls.js";
 
@@ -24,12 +23,18 @@ class DiffBoundary extends Component<{ children: ReactNode; fallback: ReactNode 
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-export function PatchPanel({ preview, path, canCopy, onSelect, onRaw }: {
+export type PatchDiffProps = ComponentProps<typeof experimental_Diff>;
+
+export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCopy, actions, showRaw }: {
   preview: PatchPreview;
   path: string;
   canCopy: boolean;
   onSelect: (index: number) => void;
   onRaw: (line: number) => void;
+  Diff: ComponentType<PatchDiffProps>;
+  onCopy: (link: string) => void;
+  actions?: ReactNode;
+  showRaw?: boolean;
 }) {
   const { review, index, target } = preview;
   const layout = useDiffView();
@@ -74,6 +79,7 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw }: {
             <span className="font-medium">{files.length === 1 ? "1 file changed" : files.length + " files changed"}</span>
             <ChangeCount {...review} />
             <DiffModes layout={layout} />
+            {actions}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1">
             {wide && (
@@ -113,7 +119,7 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw }: {
                   <button type="button" disabled={!canCopy} aria-label="Copy file diff link"
                     title={canCopy ? "Copy Markdown link to this file's diff" : "Save the patch to copy a file link"}
                     className={cn(controlStyle, "w-6 px-0")}
-                    onClick={() => void copy(link, "File diff link copied")}>
+                    onClick={() => onCopy(link)}>
                     <svg viewBox="0 0 24 24" fill="none" className="size-3.5" aria-hidden>
                       <path d="m9 15 6-6m-2 8-2 2a5 5 0 0 1-7-7l4-4a5 5 0 0 1 6-1m-4 10a5 5 0 0 0 6-1l4-4a5 5 0 0 0-7-7l-2 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                     </svg>
@@ -130,7 +136,9 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw }: {
                 )}
               </div>
               <div key={index} ref={body} className="min-h-0 min-w-0 flex-1 overflow-auto">
-                {file.binary || file.tooLarge ? (
+                {showRaw ? (
+                  <pre className={cn("p-3 font-mono text-xs", wrap && "whitespace-pre-wrap break-all")}>{file.patch}</pre>
+                ) : file.binary || file.tooLarge ? (
                   <div className="flex items-center justify-center gap-2 p-5 text-muted-foreground" role="status">
                     {file.binary ? "Binary file changed." : "This file is too large to highlight."} {raw}
                   </div>
