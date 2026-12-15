@@ -6,7 +6,7 @@ import { sessionSchema, type Session } from "./contracts.js";
 import { acceptedWorkerContext, workerContextBrief } from "./worker-context.js";
 import { readDossierPage } from "./dossier-read.js";
 import { instructionScopeGuide } from "./reported-time-review.js";
-import { draftTimingGuide } from "./prompts.js";
+import { draftTimingGuide, fileComparisonGuide, workerInstructions } from "./prompts.js";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const hosts: Fixture[] = [];
@@ -186,8 +186,20 @@ it("refreshes an empty pending chat without stopping its first start", async () 
   expect(f.conversations.get(session.workerThreadId!) ?? []).toEqual([]);
 });
 
+it("asks manual and automatic workers for scoped, verified comparison links", async () => {
+  const { f, session } = await setup();
+  expect(JSON.stringify(f.harness.inspection.sdk.callsTo("threads.spawn")[0][0])).toContain(fileComparisonGuide);
+  expect(workerInstructions(session, f.repo.detail(session.taskId), undefined, true)).toContain(fileComparisonGuide);
+  expect(fileComparisonGuide).toContain("$BB_THREAD_STORAGE");
+  expect(fileComparisonGuide).toContain("[changes.diff](/absolute/path/changes.diff)");
+  expect(fileComparisonGuide).toContain("Exclude secrets, unrelated edits");
+});
+
 it("preserves fixed result contracts and keeps fresh context out of recorder instructions", async () => {
   const result = await setup("result");
+  const prompt = workerInstructions(result.session, result.f.repo.detail(result.task.id));
+  expect(prompt).toContain(fileComparisonGuide);
+  expect(prompt).toContain("in the JSON summary only");
   changed(result.f, result.session);
   expect(await dispatch(result.f, result.session)).toMatchObject({ action: "reject" });
   expect((await configured(result.f, result.session.workerThreadId!)).instructions).not.toContain("Current accepted 247C task");
@@ -199,6 +211,7 @@ it("preserves fixed result contracts and keeps fresh context out of recorder ins
   const config = await configured(f, reviewer);
   expect(config.instructions).toContain("Use only the supplied snapshots");
   expect(config.instructions).not.toContain("Current accepted 247C task");
+  expect(config.instructions).not.toContain(fileComparisonGuide);
   expect(config.tools).toHaveLength(0);
   expect(brief(f, reviewer)).toBeNull();
   expect(brief(result.f, result.session.workerThreadId!)).toBeNull();
@@ -213,7 +226,7 @@ it("upgrades a marker-only runtime even when the accepted version did not change
   f.repo.saveSession({ ...f.repo.session(session.id), workerContext: marker });
   expect(await dispatch(f, session)).toMatchObject({ action: "wait" });
   await refreshed(f, session);
-  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(4);
+  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(5);
   expect(f.repo.session(session.id).workerDossierRead).toBeUndefined();
   expect(f.harness.inspection.sdk.callsTo("threads.send")).toHaveLength(0);
 });
@@ -260,6 +273,12 @@ it("bounds large snapshots without cutting fields, hiding omissions or including
   expect(dossier.projection.summary.startsWith(packet.fieldExcerpts.summary.text)).toBe(true);
   expect(packet.recentAcceptedFacts[0].truncated).toBe(true);
   expect(packet.omittedFactCount).toBe(dossier.facts.length - packet.recentAcceptedFacts.length);
+  dossier.task.title = "\u0001".repeat(200);
+  dossier.projection.nextStep = "Verify the result 😀".repeat(500);
+  const escaped = workerContextBrief(dossier);
+  expect(escaped.length).toBeLessThanOrEqual(4096);
+  expect(escaped).toContain(fileComparisonGuide);
+  expect(briefData(escaped).task.title).toBe(dossier.task.title);
 });
 
 it("supplies accepted work and source links before the first empty-chat answer without a tool call", async () => {
@@ -278,6 +297,7 @@ it("supplies accepted work and source links before the first empty-chat answer w
   f.repo.kernel.appendFact({ taskId: task.id, kind: "progress", text: "The separate billable-expense task is already created.", source: "imported", sourceRef: "https://example.com/tasks/invoice" });
   const session = sessionSchema.parse(await f.harness.behavior.callRpc("openChat", { taskId: task.id, requestId: randomUUID() }));
   const text = brief(f, session.workerThreadId!)!, packet = briefData(text);
+  expect(text).toContain(fileComparisonGuide);
   expect(packet.fields.summary).toContain("tracked separately");
   expect(packet.sources).toContainEqual(expect.objectContaining({ url: "https://example.com/tasks/invoice" }));
   expect(packet.recentAcceptedFacts.some((fact: { text: string }) => fact.text.includes("already created"))).toBe(true);
@@ -290,14 +310,15 @@ it("supplies accepted work and source links before the first empty-chat answer w
   expect(instructions).toContain("Check known sources before asking the user to paste them");
 });
 
-it.each([1, 2, 3] as const)("refreshes existing version-%s snapshots with draft timing without losing the conversation", async briefVersion => {
+it.each([1, 2, 3, 4] as const)("refreshes version-%s snapshots with comparison guidance without losing the conversation", async briefVersion => {
   const { f, session } = await setup();
   await f.idle(session.workerThreadId!, "Keep this history.");
   f.repo.saveSession({ ...f.repo.session(session.id), workerContext: { ...acceptedWorkerContext(f.repo, session.taskId), briefVersion } });
   const history = structuredClone(f.conversations.get(session.workerThreadId!));
   expect(await dispatch(f, session)).toMatchObject({ action: "wait" });
   await refreshed(f, session);
-  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(4);
+  expect(f.repo.session(session.id).workerContext?.briefVersion).toBe(5);
+  expect(brief(f, session.workerThreadId!)).toContain(fileComparisonGuide);
   expect(brief(f, session.workerThreadId!)).toContain(draftTimingGuide);
   expect(brief(f, session.workerThreadId!)).toContain(instructionScopeGuide);
   expect(f.conversations.get(session.workerThreadId!)).toEqual(history);

@@ -20,6 +20,10 @@ export interface FileToolbarProps {
   canReveal: boolean;
   isRevealing: boolean;
   onReveal: () => void;
+  mode: "edit" | "compare" | "patch";
+  isPatch: boolean;
+  canSwitch: boolean;
+  onSwitch: () => void;
 }
 
 export function FileToolbar({
@@ -38,10 +42,14 @@ export function FileToolbar({
   canReveal,
   isRevealing,
   onReveal,
+  mode,
+  isPatch,
+  canSwitch,
+  onSwitch,
 }: FileToolbarProps) {
   return (
-    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 py-1 bg-surface-raised px-4">
-      <div className="flex min-w-20 flex-1 items-center gap-1.5">
+    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-surface-raised px-3 py-1">
+      <div className="flex min-w-40 flex-1 items-center gap-1.5">
         <FileGlyph
           path={path}
           className="size-3.5 shrink-0 text-subtle-foreground"
@@ -60,36 +68,50 @@ export function FileToolbar({
           <RotateIcon className={cn(isRefreshing && "animate-spin")} />
         </ToolbarButton>
       </div>
-      <SaveDot indicator={indicator} />
-      <button
-        type="button"
-        onClick={onSave}
-        disabled={!canSave}
-        title="Save file (⌘S / Ctrl+S)"
-        className="shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
-      >
-        {indicator === "saving" ? "Saving…" : "Save"}
-      </button>
-      <label
-        className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
-        title="Save this file after 1 second without typing. On by default. Turn off to save manually."
-      >
-        <input
-          type="checkbox"
-          checked={autoSave}
-          disabled={!canAutoSave}
-          onChange={(event) => onAutoSaveChange(event.currentTarget.checked)}
-          className="accent-foreground"
-        />
-        Auto-save
-      </label>
-      <ToolbarButton
-        label={isFilesOpen ? "Hide files" : "Show in files"}
-        onClick={onToggleFiles}
-        pressed={isFilesOpen}
-      >
-        <TreeIcon />
-      </ToolbarButton>
+      <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
+        <SaveDot indicator={indicator} />
+        <button type="button" disabled={!canSwitch} onClick={onSwitch}
+          className="flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50">
+          <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
+            <rect x="1.5" y="2" width="13" height="12" rx="1.5" />
+            <path d="M8 2v12M3.5 8H6m4 0h2.5m-1.25-1.25v2.5" />
+          </svg>
+          {mode === "patch" ? "Raw" : mode === "compare" ? "Editor" : isPatch ? "Preview" : "Compare"}
+        </button>
+        {mode !== "patch" && (
+          <>
+            <button
+              type="button"
+              onClick={onSave}
+              disabled={!canSave}
+              title="Save file (⌘S / Ctrl+S)"
+              className="shrink-0 cursor-pointer rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+            >
+              {indicator === "saving" ? "Saving…" : "Save"}
+            </button>
+            <label
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+              title="Save this file after 1 second without typing. On by default. Turn off to save manually."
+            >
+              <input
+                type="checkbox"
+                checked={autoSave}
+                disabled={!canAutoSave}
+                onChange={(event) => onAutoSaveChange(event.currentTarget.checked)}
+                className="accent-foreground"
+              />
+              Auto-save
+            </label>
+          </>
+        )}
+        <ToolbarButton
+          label={isFilesOpen ? "Hide files" : "Show in files"}
+          onClick={onToggleFiles}
+          pressed={isFilesOpen}
+        >
+          <TreeIcon />
+        </ToolbarButton>
+      </div>
     </div>
   );
 }

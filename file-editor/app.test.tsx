@@ -25,9 +25,23 @@ const editor = vi.hoisted(() => ({
   dispose: vi.fn(),
 }));
 const create = vi.hoisted(() => vi.fn(() => editor));
+const modified = vi.hoisted(() => ({ onDidFocusEditorWidget: vi.fn(), addCommand: vi.fn() }));
+const original = vi.hoisted(() => ({ dispose: vi.fn() }));
+const diff = vi.hoisted(() => ({
+  getModifiedEditor: () => modified,
+  setModel: vi.fn(),
+  updateOptions: vi.fn(),
+  getLineChanges: vi.fn(),
+  onDidUpdateDiff: vi.fn(),
+  revealFirstDiff: vi.fn(),
+  goToDiff: vi.fn(),
+  dispose: vi.fn(),
+}));
+const createModel = vi.hoisted(() => vi.fn(() => original));
+const createDiffEditor = vi.hoisted(() => vi.fn(() => diff));
 vi.mock("./lib/monaco-loader.js", () => ({
   loadMonaco: async () => ({
-    editor: { create },
+    editor: { create, createModel, createDiffEditor },
     KeyMod: { CtrlCmd: 1 },
     KeyCode: { KeyS: 2 },
   }),
@@ -64,12 +78,14 @@ function mount(
   read: () => unknown = () => file,
   write: (input: unknown) => unknown = () => ({ outcome: "written", sha256: "saved" }),
   reveal: (input: unknown) => unknown = () => ({ opened: true }),
+  path = base.path,
+  tree: () => unknown = () => ({ entries: [], root: "/fixture", truncated: false }),
 ) {
   return renderSlot(
     registration,
-    { ...base, experimental_lineRange: range },
+    { ...base, path, experimental_lineRange: range },
     {
-      rpc: { editorAssets: () => ({ baseUrl: "/assets", expiresAtMs: 99999 }), editorRead: read, editorWrite: write, editorReveal: reveal },
+      rpc: { editorAssets: () => ({ baseUrl: "/assets", expiresAtMs: 99999 }), editorRead: read, editorWrite: write, editorReveal: reveal, editorTree: tree },
     },
   );
 }
@@ -298,4 +314,185 @@ it("keeps edits made while a reload is pending", async () => {
   await act(async () => resolveRead({ ...file, content: "disk version" }));
   expect(editor.setValue).not.toHaveBeenCalled();
   expect(screen.getByText(/You edited the file while it was reloading/)).toBeTruthy();
+});
+
+const button = (name: string) => screen.getByRole("button", { name });
+const patch = [
+  "diff --git a/file.ts b/file.ts", "--- a/file.ts", "+++ b/file.ts", "@@ -1 +1 @@", "-old", "+new",
+  "--- /dev/null", "+++ b/other.md", "@@ -0,0 +1,2 @@", "+first", "+second", "",
+].join("\n");
+
+it.each(["report.diff", "changes.PATCH"])("opens %s as a navigable read-only review of the patch alone", async path => {
+  const write = vi.fn(), read = vi.fn(() => ({ ...file, content: patch }));
+  mount(null, read, write, undefined, path);
+  expect(await screen.findByText("2 files changed")).toBeTruthy();
+  expect(screen.getByText("+3")).toBeTruthy();
+  expect(screen.getByTestId("bb-diff").dataset).toMatchObject({ path: "file.ts", view: "unified", showLineNumbers: "true" });
+  expect(screen.getByTestId("bb-diff").textContent).not.toContain("other.md");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.click(button("Split"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Wrap" }));
+  fireEvent.click(button("Next file"));
+  expect(screen.getByTestId("bb-diff").dataset).toMatchObject({ path: "other.md", view: "split", overflow: "wrap" });
+  expect(screen.getByTestId("bb-diff").textContent).toContain("+second");
+  expect(button("Next file")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Previous file"));
+  expect(screen.getByTestId("bb-diff").dataset.path).toBe("file.ts");
+  fireEvent.change(screen.getByLabelText("Changed file"), { target: { value: "1" } });
+  expect(screen.getByTestId("bb-diff").dataset.path).toBe("other.md");
+  expect(read).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("keeps raw edits on preview and reveals targeted patch lines in the same editor", async () => {
+  const path = "draft.diff";
+  const write = vi.fn();
+  const slot = mount(null, () => ({ ...file, content: patch }), write, undefined, path);
+  fireEvent.click(await screen.findByRole("button", { name: "Raw" }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Auto-save" }));
+  changeContent(patch.replace("+second", "+updated"));
+  fireEvent.click(button("Preview"));
+  expect(screen.getByLabelText("Unsaved changes")).toBeTruthy();
+  fireEvent.click(button("Next file"));
+  expect(screen.getByTestId("bb-diff").textContent).toContain("+updated");
+  slot.lifecycle.rerender(<Component {...base} source={{ ...base.source }} path={path} experimental_lineRange={range(7)} />);
+  await waitFor(() => expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(7))));
+  expect(screen.queryByTestId("bb-diff")).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Auto-save" })).toHaveProperty("checked", false);
+  expect(create).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("refreshes the report without an editor and reuses the latest snapshot on a line link", async () => {
+  const path = "refresh.diff";
+  const read = vi.fn().mockReturnValueOnce({ ...file, content: "" })
+    .mockReturnValueOnce({ ...file, content: patch, sha256: "latest" });
+  const write = vi.fn(() => ({ outcome: "written", sha256: "new" }));
+  const slot = mount(null, read, write, undefined, path);
+  await screen.findByText(/No file changes/);
+  fireEvent.click(button("Reload from disk"));
+  await screen.findByText("2 files changed");
+  expect(create).not.toHaveBeenCalled();
+  slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(4)} />);
+  await waitFor(() => expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(4))));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ value: patch }));
+  changeContent("raw edit");
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({ path, expectedSha256: "latest" })));
+});
+
+it("opens explicit line targets in Raw and falls back safely for incomplete or empty patches", async () => {
+  mount(range(3), () => ({ ...file, content: "bad" }), undefined, undefined, "partial.patch");
+  await waitFor(() => expect(editor.setSelection).toHaveBeenCalledWith(expect.objectContaining(range(3))));
+  fireEvent.click(button("Preview"));
+  expect(screen.getByText(/Incomplete or unsupported/)).toBeTruthy();
+  fireEvent.click(button("Open Raw"));
+  expect(editor.setSelection).toHaveBeenLastCalledWith(expect.objectContaining(range(1)));
+  editor.getValue.mockReturnValue("");
+  fireEvent.click(button("Preview"));
+  expect(screen.getByText(/No file changes/)).toBeTruthy();
+});
+
+it("keeps a single live model, save controller and undo history through layout and editor changes", async () => {
+  const write = vi.fn(() => ({ outcome: "written", sha256: "new" }));
+  const read = vi.fn(() => file);
+  mount(null, read, write);
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Auto-save" }));
+  changeContent("unsaved");
+  fireEvent.click(button("Compare"));
+  await waitFor(() => expect(createDiffEditor).toHaveBeenCalledOnce());
+  expect(createModel).toHaveBeenCalledWith(file.content, "typescript");
+  expect(createDiffEditor).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ originalEditable: false, ignoreTrimWhitespace: false }));
+  const shared = editor.getModel.mock.results.at(-1)!.value;
+  expect(diff.setModel).toHaveBeenCalledWith({ original, modified: shared });
+  diff.getLineChanges.mockReturnValue([
+    { originalStartLineNumber: 1, originalEndLineNumber: 0, modifiedStartLineNumber: 2, modifiedEndLineNumber: 4 },
+    { originalStartLineNumber: 8, originalEndLineNumber: 9, modifiedStartLineNumber: 10, modifiedEndLineNumber: 0 },
+  ]);
+  act(() => diff.onDidUpdateDiff.mock.calls.at(-1)![0]());
+  expect(screen.getByText("+3")).toBeTruthy();
+  expect(screen.getByText("−2")).toBeTruthy();
+  fireEvent.click(button("Next change"));
+  fireEvent.click(button("Previous change"));
+  expect(diff.goToDiff.mock.calls).toEqual([["next"], ["previous"]]);
+  fireEvent.click(button("Split"));
+  expect(diff.updateOptions).toHaveBeenLastCalledWith(expect.objectContaining({ renderSideBySide: true }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Wrap" }));
+  expect(diff.updateOptions).toHaveBeenLastCalledWith(expect.objectContaining({ renderSideBySide: true, diffWordWrap: "on" }));
+  expect(createDiffEditor).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+  changeContent("typed on the right");
+  await act(async () => modified.addCommand.mock.calls.at(-1)![1]());
+  expect(write).toHaveBeenCalledExactlyOnceWith({ source: base.source, path: base.path, content: "typed on the right", expectedSha256: "hash" });
+  diff.getLineChanges.mockReturnValue([]);
+  act(() => diff.onDidUpdateDiff.mock.calls.at(-1)![0]());
+  expect(screen.getByText("No changes")).toBeTruthy();
+  fireEvent.click(button("Editor"));
+  expect(original.dispose).toHaveBeenCalledOnce();
+  expect(diff.dispose).toHaveBeenCalledOnce();
+  expect(diff.setModel).toHaveBeenLastCalledWith(null);
+  expect(shared.dispose).not.toHaveBeenCalled();
+  expect(editor.setValue).not.toHaveBeenCalled();
+  expect(editor.dispose).not.toHaveBeenCalled();
+  expect(screen.getByRole("checkbox", { name: "Auto-save" })).toHaveProperty("checked", false);
+});
+
+it("reads the disk version on conflict without reloading or overwriting unsaved edits", async () => {
+  const read = vi.fn().mockReturnValueOnce(file).mockReturnValue({ ...file, content: "another edit", sha256: "new" });
+  const write = vi.fn(() => ({ outcome: "conflict", currentSha256: "new" }));
+  mount(null, read, write);
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  changeContent("my edit");
+  fireEvent.click(button("Save"));
+  await screen.findByText(/changed on disk/);
+  fireEvent.click(button("Compare"));
+  await waitFor(() => expect(createModel).toHaveBeenCalledWith("another edit", "typescript"));
+  expect(screen.getByLabelText("Original")).toHaveProperty("value", "disk");
+  fireEvent.click(button("Re-read disk"));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+  expect(write).toHaveBeenCalledOnce();
+  expect(editor.setValue).not.toHaveBeenCalled();
+  expect(button("Overwrite")).toBeTruthy();
+});
+
+it("compares a tree selection while protecting the active file and ignoring obsolete reads", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  try {
+    let finish!: (value: typeof file) => void;
+    const pending = new Promise<typeof file>(resolve => { finish = resolve; });
+    const read = vi.fn().mockReturnValueOnce(file).mockReturnValueOnce(pending)
+      .mockReturnValueOnce({ kind: "unsupported", reason: "This file is not text" })
+      .mockReturnValueOnce({ ...file, content: "base", absolutePath: "/fixture/base.py" });
+    const write = vi.fn(() => ({ outcome: "written", sha256: "saved" }));
+    const tree = vi.fn(() => ({ root: "/fixture", truncated: false, entries: [{ path: "prior.ts", kind: "file" }] }));
+    mount(null, read, write, undefined, base.path, tree);
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    fireEvent.click(button("Compare"));
+    fireEvent.change(screen.getByLabelText("Original"), { target: { value: "file" } });
+    fireEvent.click(await screen.findByRole("button", { name: "prior.ts" }));
+    await waitFor(() => expect(read).toHaveBeenCalledWith({ source: base.source, path: base.path, comparisonPath: "prior.ts" }));
+    fireEvent.change(screen.getByLabelText("Original file path"), { target: { value: "image.png" } });
+    fireEvent.click(button("Load"));
+    expect((await screen.findByRole("alert")).textContent).toBe("This file is not text");
+    fireEvent.change(screen.getByLabelText("Original file path"), { target: { value: "base.py" } });
+    fireEvent.click(button("Load"));
+    await waitFor(() => expect(createModel).toHaveBeenCalledWith("base", "python"));
+    await act(async () => finish({ ...file, content: "stale" }));
+    expect(createModel).not.toHaveBeenCalledWith("stale", expect.anything());
+    expect(create).toHaveBeenCalledOnce();
+    changeContent("right pane");
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith({ source: base.source, path: base.path, content: "right pane", expectedSha256: "hash" }));
+  } finally {
+    vi.unstubAllGlobals();
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoView);
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  }
 });

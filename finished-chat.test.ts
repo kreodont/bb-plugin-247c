@@ -78,6 +78,7 @@ it("replaces automatic-work guidance with the frozen-session boundary for follow
   expect(config.instructions).toContain("later messages are not added");
   expect(config.instructions).toContain("Earlier automatic-work instructions no longer apply");
   expect(config.instructions).not.toContain(automaticWorkGuide);
+  expect(f.harness.inspection.registrations.instructionProvider!({ threadId: session.workerThreadId!, projectId: "proj_personal" })).toContain("[changes.diff]");
   expect(config.instructions!.length).toBeLessThanOrEqual(4096);
   expect(config.tools.map(tool => tool.name)).toContain("c247_read");
   expect(config.tools.map(tool => tool.name)).not.toContain("c247_propose");

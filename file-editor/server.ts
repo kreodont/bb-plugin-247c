@@ -118,8 +118,19 @@ export function createFileEditorHandlers(bb: BbPluginApi): PluginRpcHandlers<typ
   return {
     editorAssets: () => assets(),
 
-    async editorRead({ path: filePath, source }) {
+    async editorRead({ path: filePath, source, comparisonPath }) {
       const target = await resolveTarget(source, filePath);
+      if (comparisonPath !== undefined) {
+        const api = pathApi(target.rootPath);
+        const original = api.resolve(target.rootPath, comparisonPath);
+        const relative = api.relative(target.rootPath, original);
+        if (source.kind === "host") {
+          target.rootPath = api.dirname(original);
+        } else if (relative === ".." || relative.startsWith(".." + api.sep) || api.isAbsolute(relative)) {
+          throw new Error("Choose a file inside the current workspace or thread storage.");
+        }
+        target.path = original;
+      }
       const file = await bb.sdk.files.read(target);
 
       if (file.contentEncoding !== "utf8") {
@@ -143,8 +154,8 @@ export function createFileEditorHandlers(bb: BbPluginApi): PluginRpcHandlers<typ
       };
     },
 
-    async editorTree({ source }) {
-      const target = await resolveTarget(source, ".");
+    async editorTree({ source, path: filePath }) {
+      const target = await resolveTarget(source, filePath ?? ".");
       const result = await bb.sdk.files.listPaths({
         path: target.rootPath,
         includeFiles: true,

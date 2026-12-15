@@ -3,4 +3,6 @@
  * diff computation, link detection, word-based suggestions — not language
  * services, which this bundle omits.
  */
-import "monaco-editor/editor/editor.worker.start.js";
+// The .start module only exports a factory. The worker entry installs the
+// message handler that actually starts Monaco's RPC server on first contact.
+import "monaco-editor/editor/editor.worker.js";

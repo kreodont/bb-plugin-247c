@@ -338,6 +338,37 @@ is installed, save open edits and disable it after updating. A client with an
 explicit file-opener preference can select **247C File Editor**. Files and pinned
 shortcuts remain on their original machines; installation does not sync them.
 
+### Compare files and review worker changes
+
+Open a text file and choose **Compare**. The original is read-only. You can
+edit the current file in the comparison and return with **Editor**. Both views
+share the same buffer, undo history, auto-save setting and save conflict checks.
+
+- **When opened** keeps the initial text as the baseline, even after a save.
+- **On disk** reads a snapshot of the current file on its machine. Choose
+  **Re-read disk** to refresh just that snapshot. Compare starts here if a
+  save encountered a conflict.
+- **Another file** lets you browse or enter a path on the same machine. Paths
+  are relative to the workspace root, thread storage or the open host file's
+  directory. Workspace and thread storage comparisons stay within their root.
+
+Choose **Unified** for inline changes or **Split** for two columns. The arrows
+move between changes. Long unchanged sections can be expanded in the editor.
+
+247C asks workers that edit text to capture the pre-edit versions, save a
+verified unified patch in thread storage and link it in their result. A clean
+Git baseline or a pair of saved versions with `diff -u` both work. Include new
+and deleted files and keep unrelated edits, generated output and secrets out
+of the report. The worker should explain any omissions.
+
+Open a `.diff` or `.patch` link to see file and line counts, select a file and
+review the changes. Wide panels have a filterable list. Narrow panels have a
+file selector. **Wrap** fits long lines. Review reads only the patch and never
+applies it. **Raw** opens the patch text itself for editing. A link to a
+specific line also opens Raw. Binary changes are identified without attempting
+a text comparison. Oversized or incomplete patches can be inspected in Raw
+within the editor's 8 MiB text limit.
+
 Developers: run `npm ci --include=dev` and `npm run build`. The build packages the
 lazy Monaco editor and its worker into `dist/monaco`; installations use those
 shipped assets and do not need a separate editor or a build toolchain.
