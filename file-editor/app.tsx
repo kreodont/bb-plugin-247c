@@ -20,7 +20,7 @@ import { FileToolbar, type SaveIndicator } from "./components/FileToolbar.js";
 import { FileBrowser } from "./components/FileBrowser.js";
 import { ComparisonPanel } from "./components/ComparisonPanel.js";
 import { PatchPanel } from "./components/PatchPanel.js";
-import { isPatchPath } from "./lib/patch.js";
+import { isPatchPath, parsePatch, patchPreview, type PatchPreview } from "./lib/patch.js";
 import {
   EDITOR_COMMANDS,
   type ActiveEditor,
@@ -92,7 +92,7 @@ function MonacoFileOpener({
   const [isFilesOpen, setIsFilesOpen] = useState(false);
   const [pendingOpen, setPendingOpen] = useState<string | null>(null);
   const [comparing, setComparing] = useState(false);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PatchPreview | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const [status, setStatus] = useState<
     | { kind: "loading" }
@@ -136,7 +136,7 @@ function MonacoFileOpener({
         return;
       }
       editor.setValue(file.content);
-      setPreview(current => current === null ? null : file.content);
+      setPreview(current => current === null ? null : patchPreview(parsePatch(file.content, activePath)));
       controller.acceptDisk(file.sha256);
     } catch {
       if (controllerRef.current === controller) {
@@ -196,6 +196,7 @@ function MonacoFileOpener({
     };
     const openRaw = async (line?: number) => {
       if (disposed) return;
+      const requested = navigationRef.current;
       setPreview(null);
       setStatus({ kind: "loading" });
       try {
@@ -245,11 +246,16 @@ function MonacoFileOpener({
           onState: setSaveState,
         });
         controllerRef.current = controller;
-        if (line) {
+        const latest = navigationRef.current;
+        const target = activePath === latest.path ? latest.lineRange : null;
+        // The user can follow another file link while Monaco is loading.
+        const redirected = requested !== latest && target && isPatchPath(activePath)
+          ? patchPreview(parsePatch(file.content, activePath), target) : null;
+        if (redirected) {
+          setPreview(redirected);
+        } else if (line && requested === latest) {
           revealLineRange(editor, { startLineNumber: line, endLineNumber: line });
-        } else if (activePath === navigationRef.current.path) {
-          revealLineRange(editor, navigationRef.current.lineRange);
-        }
+        } else revealLineRange(editor, target);
         const active = {
           editor,
           absolutePath: file.absolutePath,
@@ -275,10 +281,12 @@ function MonacoFileOpener({
       void read.then(file => {
         if (disposed) return;
         if (file.kind === "unsupported") setStatus({ kind: "delegate", reason: file.reason });
-        else if (activePath === navigationRef.current.path && navigationRef.current.lineRange) void openRaw();
         else {
+          const navigation = navigationRef.current;
+          const next = patchPreview(parsePatch(file.content, activePath), activePath === navigation.path ? navigation.lineRange : null);
+          if (!next) return void openRaw();
           setDisplayPath(file.absolutePath);
-          setPreview(file.content);
+          setPreview(next);
           setStatus({ kind: "preview", openRaw });
         }
       }).catch(fail);
@@ -297,17 +305,30 @@ function MonacoFileOpener({
 
   const deferred = status.kind === "preview" ? status.openRaw : null;
   useEffect(() => {
+    const previous = navigationRef.current;
+    if (previous.path === path && previous.lineRange === experimental_lineRange) return;
     navigationRef.current = { path, lineRange: experimental_lineRange };
-    if (activePath === path && experimental_lineRange && deferred) deferred();
+    if (!experimental_lineRange) return;
+    if (activePath !== path) {
+      if (previous.path === path) openFromTree(path);
+      return;
+    }
     const editor = editorRef.current;
-    if (editor !== null && activePath === path) {
-      if (experimental_lineRange) {
-        setComparing(false);
-        setPreview(null);
+    if (isPatchPath(path)) {
+      const review = preview?.review ?? (editor && parsePatch(editor.getValue(), path));
+      const next = review && patchPreview(review, experimental_lineRange);
+      if (next) {
+        setPreview(next);
+        return;
       }
+      if (deferred) return void deferred();
+    }
+    if (editor) {
+      setComparing(false);
+      setPreview(null);
       revealLineRange(editor, experimental_lineRange);
     }
-  }, [activePath, path, experimental_lineRange, deferred]);
+  }, [activePath, path, experimental_lineRange, deferred, openFromTree, preview]);
 
   useEffect(() => {
     const monaco = monacoRef.current;
@@ -349,10 +370,14 @@ function MonacoFileOpener({
         isPatch={patch}
         canSwitch={available && !isRefreshing && !pendingDiscard && pendingOpen === null}
         onSwitch={() => {
-          if (mode !== "edit") return showEditor();
+          if (mode !== "edit") return showEditor(preview && "files" in preview.review ? preview.review.files[preview.index]?.startLine : undefined);
           if (!ready) return;
-          if (patch) setPreview(ready.active.editor.getValue());
-          else {
+          if (patch) {
+            const review = parsePatch(ready.active.editor.getValue(), activePath);
+            const cursor = ready.active.editor.getPosition()?.lineNumber ?? 1;
+            const index = "files" in review ? review.files.filter(file => file.startLine <= cursor).length - 1 : 0;
+            setPreview({ review, index: Math.max(0, index) });
+          } else {
             setIsFilesOpen(false);
             setComparing(true);
           }
@@ -401,7 +426,9 @@ function MonacoFileOpener({
         status={status}
       />
       {available && preview !== null && (
-        <PatchPanel key={activePath} path={activePath} content={preview} onRaw={showEditor} />
+        <PatchPanel key={activePath} path={displayPath} preview={preview} onRaw={showEditor}
+          canCopy={saveState.kind === "clean" && !isRefreshing}
+          onSelect={index => setPreview({ ...preview, index })} />
       )}
       {ready && comparing && (
         <ComparisonPanel active={ready.active} opened={ready.opened} monaco={ready.monaco}

@@ -4,7 +4,7 @@ import type { Repository } from "./repository.js";
 import { draftTimingGuide, fileComparisonGuide } from "./prompts.js";
 
 export function acceptedWorkerContext(repo: Repository, taskId: string): NonNullable<Session["workerContext"]> {
-  return { version: 1, briefVersion: 5, taskRevision: repo.kernel.getTask(taskId).revision, sourceRevision: repo.sourceSelection(taskId, []).sourceRevision };
+  return { version: 1, briefVersion: 6, taskRevision: repo.kernel.getTask(taskId).revision, sourceRevision: repo.sourceSelection(taskId, []).sourceRevision };
 }
 
 export function sameWorkerContext(left: Session["workerContext"], right: NonNullable<Session["workerContext"]>) {

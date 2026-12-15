@@ -1,5 +1,33 @@
 import { expect, it } from "vitest";
-import { isPatchPath, parsePatch } from "./patch.js";
+import { isPatchPath, parsePatch, patchFileLink, patchPreview } from "./patch.js";
+
+it("treats only parsed section headers as file links and uses actual one-based patch positions", () => {
+  const review = parsePatch([
+    "From: fixture", "", "diff --git a/src/f.ts b/src/f.ts", "--- a/src/f.ts", "+++ b/src/f.ts",
+    "@@ -1 +1 @@", "--- a/text", "+++ b/text", "--- /dev/null", "+++ b/x.py", "@@ -0,0 +1 @@", "+added",
+    "diff --git a/test/f.ts b/test/f.ts", "old mode 100644", "new mode 100755",
+  ].join("\r\n"), "report.diff");
+  const select = (startLineNumber: number, endLineNumber = startLineNumber) => patchPreview(review, { startLineNumber, endLineNumber });
+  expect(patchPreview(review)?.index).toBe(0);
+  expect(select(3)?.index).toBe(0);
+  expect(select(9)?.index).toBe(1);
+  expect(select(13)?.index).toBe(2);
+  for (const n of [1, 4, 6, 7, 8, 10, 11, 12, 14, 15, 99]) expect(select(n)).toBeNull();
+  expect(select(3, 5)).toBeNull();
+  expect(patchPreview({ error: "bad" }, { startLineNumber: 1, endLineNumber: 1 })).toBeNull();
+});
+
+it("copies a Markdown label from the file and a destination only from the actual patch", () => {
+  expect(patchFileLink("/work/changes.diff", { path: "src/one_file_test.go", startLine: 128 }))
+    .toBe("[one_file_test.go](/work/changes.diff:128)");
+  expect(patchFileLink("/work folder/review (2).patch", { path: "src/name[1].go", startLine: 23 }))
+    .toBe("[name\\[1\\].go](</work folder/review (2).patch:23>)");
+  expect(patchFileLink("C:\\Work\\report.diff", { path: "C:\\Elsewhere\\file.go", startLine: 2 }))
+    .toBe("[file.go](C:\\Work\\report.diff:2)");
+  expect(patchFileLink("/work/file.diff", { path: "../../[click](bad)\n", startLine: 1 }))
+    .toBe("[\\[click\\](bad) ](/work/file.diff:1)");
+  expect(patchFileLink("/work/bad\nname.diff", { path: "a", startLine: 1 })).toBeNull();
+});
 
 it("recognizes patch extensions on any host", () => {
   expect(isPatchPath("C:\\storage\\Work.DIFF")).toBe(true);

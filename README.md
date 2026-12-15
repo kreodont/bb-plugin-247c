@@ -355,19 +355,26 @@ share the same buffer, undo history, auto-save setting and save conflict checks.
 Choose **Unified** for inline changes or **Split** for two columns. The arrows
 move between changes. Long unchanged sections can be expanded in the editor.
 
-247C asks workers that edit text to capture the pre-edit versions, save a
-verified unified patch in thread storage and link it in their result. A clean
-Git baseline or a pair of saved versions with `diff -u` both work. Include new
-and deleted files and keep unrelated edits, generated output and secrets out
-of the report. The worker should explain any omissions.
+For edits and pull request walkthroughs, 247C asks workers to save a verified
+unified patch in thread storage and link the files they discuss. For local
+edits, use a clean Git baseline or compare saved versions with `diff -u`.
+Include new and deleted files. Exclude unrelated edits, generated output and
+secrets. Explain any omissions. Save each revision separately so earlier
+links keep pointing at the changes under discussion.
 
 Open a `.diff` or `.patch` link to see file and line counts, select a file and
 review the changes. Wide panels have a filterable list. Narrow panels have a
 file selector. **Wrap** fits long lines. Review reads only the patch and never
-applies it. **Raw** opens the patch text itself for editing. A link to a
-specific line also opens Raw. Binary changes are identified without attempting
-a text comparison. Oversized or incomplete patches can be inspected in Raw
-within the editor's 8 MiB text limit.
+applies it. **Raw** opens the patch text itself for editing. Binary changes are
+identified without attempting a text comparison. Oversized or incomplete
+patches can be inspected in Raw within the editor's 8 MiB text limit.
+
+Choose **Copy file diff link** beside a file to copy a Markdown link such as
+`[file.go](/workspace/review.diff:23)`. In BB the link selects that file
+in the comparison while keeping the rest of the report available. Use the
+one-based line of the file's `diff --git` header, or its `---` header for
+plain unified patches. Other lines and multi-line ranges open in **Raw**.
+Save any edits to the patch before copying a link.
 
 Developers: run `npm ci --include=dev` and `npm run build`. The build packages the
 lazy Monaco editor and its worker into `dist/monaco`; installations use those
