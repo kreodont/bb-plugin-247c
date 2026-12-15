@@ -1,21 +1,23 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { PatchDiff } from "@pierre/diffs/react";
 import { PatchPanel, type PatchDiffProps } from "../components/PatchPanel.js";
 import { controlStyle } from "../components/DiffControls.js";
 import type { PatchPreview } from "../lib/patch.js";
+import { FindInFile, findStyles } from "./FindInFile.js";
 
 type Report = { path: string; preview: PatchPreview };
 
 function Diff({ patch, view, overflow }: PatchDiffProps) {
   return <PatchDiff patch={patch} options={{
-    diffStyle: view, overflow, disableFileHeader: true,
+    diffStyle: view, overflow, disableFileHeader: true, unsafeCSS: findStyles,
     themeType: "system", theme: { light: "github-light", dark: "github-dark" },
   }} />;
 }
 
 function Review({ report }: { report: Report }) {
+  const body = useRef<HTMLDivElement>(null);
   const [selection, select] = useState<{ report: Report; index: number }>();
   const [raw, setRaw] = useState<Report>();
   const [copied, setCopied] = useState<string>();
@@ -59,10 +61,14 @@ function Review({ report }: { report: Report }) {
     finally { textarea.remove(); }
   };
   return <>
-    <PatchPanel preview={{ ...preview, index }} path={path} canCopy onSelect={onSelect}
+    <style>{findStyles}</style>
+    <PatchPanel preview={{ ...preview, index }} path={path} canCopy onSelect={onSelect} bodyRef={body}
       onRaw={() => setRaw(report)} onCopy={copy} Diff={Diff} showRaw={showRaw}
-      actions={<button type="button" className={controlStyle} aria-pressed={showRaw}
-        onClick={() => setRaw(showRaw ? undefined : report)}>{showRaw ? "Preview" : "Raw"}</button>} />
+      actions={<>
+        <button type="button" className={controlStyle} aria-pressed={showRaw}
+          onClick={() => setRaw(showRaw ? undefined : report)}>{showRaw ? "Preview" : "Raw"}</button>
+        <FindInFile body={body} file={file} raw={showRaw} />
+      </>} />
     {copied && <output>{copied}</output>}
   </>;
 }

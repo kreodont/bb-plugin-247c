@@ -52,7 +52,7 @@ export function ChangeCount({ additions, deletions }: { additions: number; delet
 }
 
 export function DiffNavigation({ unit, previous, next }: {
-  unit: "file" | "change";
+  unit: "file" | "change" | "match";
   previous: (() => void) | null;
   next: (() => void) | null;
 }) {
