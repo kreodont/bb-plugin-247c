@@ -36,21 +36,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("handles only Command-S, including physical S in another layout, and releases shortcuts on unmount", () => {
+it("handles only Command-F, including physical F in another layout, and releases shortcuts on unmount", () => {
   const view = render(<FindInFile body={body} file={file} raw />);
+  expect(button("Find in diff").title).toBe("Find in diff (⌘F)");
+  expect(button("Find in diff").getAttribute("aria-keyshortcuts")).toBe("Meta+f");
+  expect(fireEvent.keyDown(window, { key: "s", code: "KeyS", metaKey: true })).toBe(true);
   for (const extra of [{}, { ctrlKey: true }, { metaKey: true, shiftKey: true }, { metaKey: true, altKey: true }]) {
-    expect(fireEvent.keyDown(window, { key: "s", code: "KeyS", ...extra })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "f", code: "KeyF", ...extra })).toBe(true);
   }
   expect(screen.queryByRole("searchbox")).toBeNull();
-  expect(fireEvent.keyDown(window, { key: "ы", code: "KeyS", metaKey: true })).toBe(false);
+  expect(fireEvent.keyDown(window, { key: "а", code: "KeyF", metaKey: true })).toBe(false);
   expect(document.activeElement).toBe(search());
   fireEvent.change(search(), { target: { value: "One" } });
   expect(screen.getByRole("status").textContent).toBe("1 of 3");
-  fireEvent.keyDown(search(), { key: "s", metaKey: true });
+  fireEvent.keyDown(search(), { key: "f", metaKey: true });
   expect([search().selectionStart, search().selectionEnd]).toEqual([0, 3]);
   view.unmount();
   expect(highlights.size).toBe(0);
-  expect(fireEvent.keyDown(window, { key: "s", metaKey: true })).toBe(true);
+  expect(fireEvent.keyDown(window, { key: "f", metaKey: true })).toBe(true);
 });
 
 it("wraps in both directions, clears marks on Escape and supports the native menu", () => {
@@ -86,7 +89,7 @@ it("searches the selected text and refreshes ranges after file and renderer chan
   selected.setEnd(node, 4);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(selected);
-  fireEvent.keyDown(window, { key: "s", metaKey: true });
+  fireEvent.keyDown(window, { key: "f", metaKey: true });
   expect(search().value).toBe("one");
   fireEvent.keyDown(search(), { key: "Enter" });
   const host = document.createElement("diffs-container");

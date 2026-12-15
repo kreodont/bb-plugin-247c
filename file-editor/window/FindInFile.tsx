@@ -59,7 +59,7 @@ export function FindInFile({ body, file, raw }: Props) {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.shiftKey) return;
-      if (event.metaKey && (event.code === "KeyS" || event.key.toLowerCase() === "s")) {
+      if (event.metaKey && (event.code === "KeyF" || event.key.toLowerCase() === "f")) {
         event.preventDefault();
         show();
       } else if (open && !event.metaKey && event.key === "Escape") {
@@ -110,7 +110,7 @@ export function FindInFile({ body, file, raw }: Props) {
 
   return <>
     <button ref={button} type="button" className={controlStyle} aria-label="Find in diff"
-      title="Find in diff (⌘S)" aria-keyshortcuts="Meta+s" aria-expanded={open} onClick={open ? close : show}>
+      title="Find in diff (⌘F)" aria-keyshortcuts="Meta+f" aria-expanded={open} onClick={open ? close : show}>
       <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6">
         <circle cx="6.7" cy="6.7" r="4.8" />
         <path d="m10.3 10.3 4 4" strokeLinecap="round" />
