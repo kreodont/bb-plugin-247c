@@ -39,7 +39,7 @@ import { proposalRefreshPreview, refreshProposal } from "./proposal-refresh.js";
 import { ACTIVE, EXTRA_SCHEMA, Repository } from "./repository.js";
 import { SessionRuntime } from "./runtime.js";
 import { ThreadRouting } from "./thread-routing.js";
-import { managementGuide, emptyChatInstructions, replyVerificationGuide, draftDestinationGuide, draftTimingGuide, currentTaskInstructions } from "./prompts.js";
+import { managementGuide, emptyChatInstructions, replyVerificationGuide, draftDestinationGuide, draftTimingGuide, currentTaskInstructions, fileComparisonGuide } from "./prompts.js";
 import { acceptedWorkerContext, workerContextBrief } from "./worker-context.js";
 import { SourceSyncRuntime, SYNC_ACTIVE } from "./source-sync.js";
 import { ProposalInbox } from "./proposal-inbox.js";
@@ -404,7 +404,8 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.registerTool({ name: "c247_backlog_submit", description: "Save one selected task's backlog finding and optional evidence-backed pending proposal. Never applies changes. Correct validation errors and retry. Call next after saving. When next.task is null, finish this batch; the plugin continues remaining tasks.", parameters: backlogSubmitSchema, execute: (input, ctx) => backlog.submit(ctx.threadId, input).then(boundedJson) });
   bb.agents.contributeInstructions(({ threadId }) => {
     const session = repo.forThread(threadId);
-    if (!session || session.workerThreadId !== threadId || session.mode !== "conversation" || !["starting", "working"].includes(session.status)) return null;
+    if (!session || session.workerThreadId !== threadId || session.mode !== "conversation") return null;
+    if (!["starting", "working"].includes(session.status)) return runtime.finishedChat(threadId) ? fileComparisonGuide : null;
     const key = JSON.stringify(acceptedWorkerContext(repo, session.taskId));
     const cached = workerBriefs.get(session.taskId);
     if (cached?.key === key) return cached.text;

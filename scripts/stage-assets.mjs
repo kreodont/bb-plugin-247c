@@ -54,10 +54,11 @@ const editor = await esbuild.build({
   outfile: path.join(outDir, "editor.js"),
   metafile: true,
 });
-await esbuild.build({
+const worker = await esbuild.build({
   ...shared,
   entryPoints: [path.join(pluginRoot, "file-editor", "monaco-bundle", "worker.js")],
   outfile: path.join(outDir, "editor.worker.js"),
+  metafile: true,
 });
 
 // A bundle can be missing whole features and still load, still open a file,
@@ -84,6 +85,8 @@ const missing = [
   ["folding", () => output.includes("foldRecursively")],
   ["word navigation", () => output.includes("cursorWordLeft")],
   ["line sorting", () => output.includes("sortLinesAscending")],
+  ["comparison editor", () => output.includes("createDiffEditor")],
+  ["editor worker bootstrap", () => Object.keys(worker.metafile.inputs).some(path => path.endsWith("/editor/editor.worker.js"))],
 ]
   .filter(([, present]) => !present())
   .map(([name]) => name);

@@ -1,3 +1,13 @@
+# 0.5.175
+
+Compare an open file with its initial text, a disk snapshot or another file.
+Switch between split and unified views while keeping edits, undo history and
+save checks. Review linked Git or unified patches by file with line counts,
+syntax highlighting and a raw text option. Workers receive guidance to share
+verified, scoped patch links, including when a previous work conversation
+resumes. Fix the Monaco worker entry so comparison requests complete. No
+database migration is required.
+
 # 0.5.173
 
 Replace the Pause session header button with Finish without time. Record an explicit zero reported-time contribution while keeping the normal session review and task resolution. Enforce zero through retries and review discussions, preserve existing day totals and manual time, and show the choice without a redundant time approval. Historical paused sessions remain recoverable. No database migration is required.

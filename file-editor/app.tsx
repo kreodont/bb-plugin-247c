@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type PluginAppBuilder,
   experimental_useCodeTheme,
@@ -17,10 +17,13 @@ import {
 import { applyCodeTheme, editorBackground } from "./lib/monaco-theme.js";
 import { cn } from "./lib/utils.js";
 import { FileToolbar, type SaveIndicator } from "./components/FileToolbar.js";
-import { FileTreePanel } from "./components/FileTreePanel.js";
-import type { FlatEntry } from "./lib/file-tree.js";
+import { FileBrowser } from "./components/FileBrowser.js";
+import { ComparisonPanel } from "./components/ComparisonPanel.js";
+import { PatchPanel } from "./components/PatchPanel.js";
+import { isPatchPath } from "./lib/patch.js";
 import {
   EDITOR_COMMANDS,
+  type ActiveEditor,
   forgetEditor,
   isCommandAvailable,
   markEditorActive,
@@ -52,10 +55,17 @@ function revealLineRange(
 
 function MonacoFileOpener({
   path,
-  source,
+  source: location,
   Original,
   experimental_lineRange,
 }: PluginFileOpenerProps) {
+  // BB can reissue a line link with an equivalent source object. Keep the
+  // buffer, undo history and comparison alive when the actual target is stable.
+  const { kind, projectId, environmentId, threadId, experimental_hostId } = location;
+  const source = useMemo(() => ({
+    kind, projectId, environmentId, threadId,
+    ...(experimental_hostId === undefined ? {} : { experimental_hostId }),
+  }), [kind, projectId, environmentId, threadId, experimental_hostId]);
   const rpc = useRpc<typeof editorRpcContract>();
   const codeTheme = experimental_useCodeTheme();
   const codeThemeRef = useRef(codeTheme);
@@ -81,22 +91,13 @@ function MonacoFileOpener({
   const [pendingDiscard, setPendingDiscard] = useState(false);
   const [isFilesOpen, setIsFilesOpen] = useState(false);
   const [pendingOpen, setPendingOpen] = useState<string | null>(null);
-  const [tree, setTree] = useState<{
-    entries: readonly FlatEntry[];
-    root: string;
-    truncated: boolean;
-    isLoading: boolean;
-    error: string | null;
-  }>({
-    entries: [],
-    root: "",
-    truncated: false,
-    isLoading: false,
-    error: null,
-  });
+  const [comparing, setComparing] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [status, setStatus] = useState<
     | { kind: "loading" }
-    | { kind: "ready" }
+    | { kind: "preview"; openRaw: (line?: number) => void }
+    | { kind: "ready"; active: ActiveEditor; opened: string; monaco: typeof MonacoNs; path: string; source: PluginFileOpenerProps["source"] }
     | { kind: "delegate"; reason: string }
     | { kind: "error"; message: string }
   >({ kind: "loading" });
@@ -135,6 +136,7 @@ function MonacoFileOpener({
         return;
       }
       editor.setValue(file.content);
+      setPreview(current => current === null ? null : file.content);
       controller.acceptDisk(file.sha256);
     } catch {
       if (controllerRef.current === controller) {
@@ -148,41 +150,6 @@ function MonacoFileOpener({
       }
     }
   }, [activePath, rpc, source]);
-
-  const treeRequestedRef = useRef(false);
-  useEffect(() => {
-    if (!isFilesOpen || treeRequestedRef.current) return;
-    treeRequestedRef.current = true;
-    let cancelled = false;
-    setTree((current) => ({ ...current, isLoading: true, error: null }));
-    void rpc
-      .call("editorTree", { source })
-      .then((result) => {
-        if (cancelled) return;
-        setTree({
-          entries: result.entries,
-          root: result.root,
-          truncated: result.truncated,
-          isLoading: false,
-          error: null,
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        treeRequestedRef.current = false;
-        setTree({
-          entries: [],
-          root: "",
-          truncated: false,
-          isLoading: false,
-          error:
-            error instanceof Error ? error.message : "Could not list files",
-        });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isFilesOpen, rpc, source]);
 
   const openFromTree = useCallback(
     (next: string) => {
@@ -210,6 +177,8 @@ function MonacoFileOpener({
   useEffect(() => {
     let disposed = false;
     setStatus({ kind: "loading" });
+    setComparing(false);
+    setPreview(null);
     setDisplayPath(activePath);
     setSaveState({ kind: "clean" });
     setAutoSave(true);
@@ -218,11 +187,21 @@ function MonacoFileOpener({
     refreshingRef.current = false;
     setIsRefreshing(false);
 
-    void (async () => {
+    const read = rpc.call("editorRead", { path: activePath, source });
+    const fail = (error: unknown) => {
+      if (!disposed) setStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : "Could not open this file",
+      });
+    };
+    const openRaw = async (line?: number) => {
+      if (disposed) return;
+      setPreview(null);
+      setStatus({ kind: "loading" });
       try {
         const [{ baseUrl }, file] = await Promise.all([
           rpc.call("editorAssets"),
-          rpc.call("editorRead", { path: activePath, source }),
+          read,
         ]);
         if (disposed) return;
         if (file.kind === "unsupported") {
@@ -266,7 +245,9 @@ function MonacoFileOpener({
           onState: setSaveState,
         });
         controllerRef.current = controller;
-        if (activePath === navigationRef.current.path) {
+        if (line) {
+          revealLineRange(editor, { startLineNumber: line, endLineNumber: line });
+        } else if (activePath === navigationRef.current.path) {
           revealLineRange(editor, navigationRef.current.lineRange);
         }
         const active = {
@@ -276,7 +257,7 @@ function MonacoFileOpener({
         };
         markEditorActive(active);
         editor.onDidFocusEditorWidget(() => markEditorActive(active));
-        setStatus({ kind: "ready" });
+        setStatus({ kind: "ready", active, opened: file.content, monaco, path: activePath, source });
 
         editor.onDidChangeModelContent(() => controller.changed());
         editor.addCommand(
@@ -284,14 +265,24 @@ function MonacoFileOpener({
           () => void controller.save(),
         );
       } catch (error) {
-        if (disposed) return;
-        setStatus({
-          kind: "error",
-          message:
-            error instanceof Error ? error.message : "Could not open this file",
-        });
+        fail(error);
       }
-    })();
+    };
+
+    // Reviewing a worker report needs neither Monaco nor a save controller.
+    // Reuse the exact same read and checksum if the user later opens Raw.
+    if (isPatchPath(activePath)) {
+      void read.then(file => {
+        if (disposed) return;
+        if (file.kind === "unsupported") setStatus({ kind: "delegate", reason: file.reason });
+        else if (activePath === navigationRef.current.path && navigationRef.current.lineRange) void openRaw();
+        else {
+          setDisplayPath(file.absolutePath);
+          setPreview(file.content);
+          setStatus({ kind: "preview", openRaw });
+        }
+      }).catch(fail);
+    } else void openRaw();
 
     return () => {
       disposed = true;
@@ -302,15 +293,21 @@ function MonacoFileOpener({
       editorRef.current?.dispose();
       editorRef.current = null;
     };
-  }, [activePath, rpc, setSaveState, source]);
+  }, [activePath, rpc, setSaveState, source, previewRevision]);
 
+  const deferred = status.kind === "preview" ? status.openRaw : null;
   useEffect(() => {
     navigationRef.current = { path, lineRange: experimental_lineRange };
+    if (activePath === path && experimental_lineRange && deferred) deferred();
     const editor = editorRef.current;
     if (editor !== null && activePath === path) {
+      if (experimental_lineRange) {
+        setComparing(false);
+        setPreview(null);
+      }
       revealLineRange(editor, experimental_lineRange);
     }
-  }, [activePath, path, experimental_lineRange]);
+  }, [activePath, path, experimental_lineRange, deferred]);
 
   useEffect(() => {
     const monaco = monacoRef.current;
@@ -322,26 +319,47 @@ function MonacoFileOpener({
 
   if (status.kind === "delegate") return <Original />;
 
+  const ready = status.kind === "ready" && status.path === activePath && status.source === source ? status : null;
+  const available = !!ready || !!deferred;
+  const patch = isPatchPath(activePath);
+  const mode = preview !== null ? "patch" : comparing ? "compare" : "edit";
+  const showEditor = (line?: number) => {
+    if (deferred) return deferred(line);
+    setComparing(false);
+    setPreview(null);
+    if (ready) {
+      markEditorActive(ready.active);
+      if (line) revealLineRange(ready.active.editor, { startLineNumber: line, endLineNumber: line });
+    }
+  };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {isFilesOpen ? (
-        <FileTreePanel
-          activePath={activePath}
+        <FileBrowser
+          path={activePath}
+          source={source}
           background={editorBackground(codeTheme.theme)}
-          entries={tree.entries}
-          error={tree.error}
-          isLoading={tree.isLoading}
-          root={tree.root}
           onClose={() => setIsFilesOpen(false)}
           onOpenFile={openFromTree}
-          truncated={tree.truncated}
         />
       ) : null}
       <FileToolbar
         path={displayPath}
+        mode={mode}
+        isPatch={patch}
+        canSwitch={available && !isRefreshing && !pendingDiscard && pendingOpen === null}
+        onSwitch={() => {
+          if (mode !== "edit") return showEditor();
+          if (!ready) return;
+          if (patch) setPreview(ready.active.editor.getValue());
+          else {
+            setIsFilesOpen(false);
+            setComparing(true);
+          }
+        }}
         indicator={indicatorFor(saveState, status)}
         isRefreshing={isRefreshing}
-        canReload={status.kind === "ready" && saveState.kind !== "saving"}
+        canReload={available && saveState.kind !== "saving"}
         canSave={status.kind === "ready" && !isRefreshing && !pendingDiscard && pendingOpen === null && (saveState.kind === "dirty" || saveState.kind === "error")}
         onSave={() => void save()}
         autoSave={autoSave}
@@ -350,10 +368,10 @@ function MonacoFileOpener({
           setAutoSave(enabled);
           controllerRef.current?.setAutoSave(enabled);
         }}
-        onRefresh={requestRefresh}
+        onRefresh={deferred ? () => setPreviewRevision(value => value + 1) : requestRefresh}
         isFilesOpen={isFilesOpen}
         onToggleFiles={() => setIsFilesOpen((open) => !open)}
-        canReveal={status.kind === "ready"}
+        canReveal={available}
         isRevealing={isRevealing}
         onReveal={() => void reveal()}
       />
@@ -382,7 +400,15 @@ function MonacoFileOpener({
         saveState={saveState}
         status={status}
       />
-      <div ref={containerRef} className="min-h-0 flex-1" />
+      {available && preview !== null && (
+        <PatchPanel key={activePath} path={activePath} content={preview} onRaw={showEditor} />
+      )}
+      {ready && comparing && (
+        <ComparisonPanel active={ready.active} opened={ready.opened} monaco={ready.monaco}
+          path={activePath} source={source} conflict={saveState.kind === "conflict"}
+          background={editorBackground(codeTheme.theme)} save={save} />
+      )}
+      <div ref={containerRef} className="min-h-0 min-w-0 flex-1" style={{ display: mode === "edit" ? undefined : "none" }} />
     </div>
   );
 }

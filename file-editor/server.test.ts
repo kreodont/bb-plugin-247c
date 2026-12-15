@@ -51,6 +51,7 @@ async function setup() {
     pluginId: "247c", experimental_hostEntry: true,
     sdk: {
       system: { config: () => ({ dataDir: "/server-data" }) },
+      environments: { get: () => ({ hostId, path: "/workspace" }) },
       threads: { storageLocation },
       files: { read, listPaths, write },
     },
@@ -83,6 +84,38 @@ describe("thread storage host routing", () => {
       content: "saved text",
       absolutePath: `${storageRootPath}/notes/document.txt`,
     });
+  });
+
+  it("only reads the selected original on the active file's host and never changes the write target", async () => {
+    const { harness, read, write } = await setup();
+    const input = { source, path: "target.ts", comparisonPath: "history/before.ts" };
+    await harness.callRpc("editorRead", input);
+    expect(read).toHaveBeenCalledWith({ hostId, rootPath: storageRootPath, path: storageRootPath + "/history/before.ts" });
+    await expect(harness.callRpc("editorRead", { ...input, comparisonPath: "../other.ts" })).rejects.toThrow("inside");
+    await expect(harness.callRpc("editorRead", { ...input, comparisonPath: "/etc/example.txt" })).rejects.toThrow("inside");
+    await expect(harness.callRpc("editorWrite", { ...input, content: "x", expectedSha256: "old" })).rejects.toThrow();
+    expect(read).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("uses the active host directory for file selection and resolves Windows paths on a remote machine", async () => {
+    const { harness, read, listPaths } = await setup();
+    const input = { source: { ...source, kind: "host" }, path: "C:\\Work\\src\\file.ts" };
+    await harness.callRpc("editorTree", input);
+    expect(listPaths).toHaveBeenCalledWith(expect.objectContaining({ path: "C:\\Work\\src", hostId }));
+    await harness.callRpc("editorRead", { ...input, comparisonPath: "previous/file.ts" });
+    expect(read).toHaveBeenCalledWith({ hostId, rootPath: "C:\\Work\\src\\previous", path: "C:\\Work\\src\\previous\\file.ts" });
+    await harness.callRpc("editorRead", { ...input, comparisonPath: "D:\\Other\\first.ts" });
+    expect(read).toHaveBeenCalledWith({ hostId, rootPath: "D:\\Other", path: "D:\\Other\\first.ts" });
+  });
+
+  it("accepts absolute comparison paths within the workspace and rejects escapes", async () => {
+    const { harness, read } = await setup();
+    const input = { source: { ...source, kind: "workspace" }, path: "target.ts" };
+    await harness.callRpc("editorRead", { ...input, comparisonPath: "/workspace/src/original.ts" });
+    expect(read).toHaveBeenCalledWith({ hostId, rootPath: "/workspace", path: "/workspace/src/original.ts" });
+    await expect(harness.callRpc("editorRead", { ...input, comparisonPath: "/workspace2/outside.ts" })).rejects.toThrow("inside");
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it("lists the thread's storage host and root", async () => {

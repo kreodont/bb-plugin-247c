@@ -21,7 +21,7 @@ export const editorRpcContract = defineRpcContract({
     output: z.object({ baseUrl: z.string(), expiresAtMs: z.number() }),
   },
   editorRead: {
-    input: fileSchema,
+    input: fileSchema.extend({ comparisonPath: z.string().min(1).max(4096).optional() }),
     output: z.discriminatedUnion("kind", [
       z.object({
         kind: z.literal("text"),
@@ -34,7 +34,7 @@ export const editorRpcContract = defineRpcContract({
     ]),
   },
   editorTree: {
-    input: z.object({ source: sourceSchema }).strict(),
+    input: z.object({ source: sourceSchema, path: z.string().min(1).optional() }).strict(),
     output: z.object({
       root: z.string(),
       entries: z.array(

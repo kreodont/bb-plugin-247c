@@ -10,9 +10,16 @@
  * still typed — while find, option+arrow word navigation, and the folding
  * commands silently did not exist. Contributions are the editor; only the
  * language *services* (completion and type checking for CSS, HTML, JSON, and
- * TypeScript) are optional here, and this entry does not pull them in: the
- * plugin has no language server, and Monaco's TypeScript checker sees only
- * the open file, so its "cannot find module" errors would be wrong.
+ * TypeScript) are optional here. The plugin ships the base editor worker only.
  */
 export * as monaco from "monaco-editor/editor/editor.api.js";
-import "monaco-editor/editor/editor.main.js";
+import { css, html, json, typescript } from "monaco-editor/editor/editor.main.js";
+
+// Keep syntax highlighting but disable providers that require a separate
+// language worker. Sending their requests to the base worker fails at runtime.
+for (const defaults of [
+  typescript.typescriptDefaults, typescript.javascriptDefaults,
+  css.cssDefaults, css.scssDefaults, css.lessDefaults,
+  html.htmlDefaults, html.handlebarDefaults, html.razorDefaults,
+]) defaults.setModeConfiguration({});
+json.jsonDefaults.setModeConfiguration({ tokens: true });
