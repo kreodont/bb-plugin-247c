@@ -1,3 +1,10 @@
+# 0.5.183
+
+Find in thread now matches selected phrases that span formatted text,
+inline code and links. Excerpts show readable labels, and highlights
+can span a filename link without changing it. No database migration
+is required.
+
 # 0.5.182
 
 **Command+F** or **Ctrl+F** in a 247C chat now searches the current thread,
