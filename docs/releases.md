@@ -1,3 +1,10 @@
+# 0.5.186
+
+The source status command and agent tool now page through large check
+histories. A page keeps per-source checkpoints visible even when individual
+runs carry hundreds of receipt IDs. The Updates panel and saved reports
+retain their full diagnostics. No database migration is required.
+
 # 0.5.185
 
 Source checks now handle large task histories. The analyst can search closed

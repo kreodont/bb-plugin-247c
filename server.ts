@@ -45,6 +45,7 @@ import { ThreadRouting } from "./thread-routing.js";
 import { managementGuide, emptyChatInstructions, replyVerificationGuide, draftDestinationGuide, draftTimingGuide, currentTaskInstructions, fileComparisonGuide } from "./prompts.js";
 import { acceptedWorkerContext, workerContextBrief } from "./worker-context.js";
 import { SourceSyncRuntime, SYNC_ACTIVE } from "./source-sync.js";
+import { SOURCE_PAGE_BYTES } from "./source-collector.js";
 import { ProposalInbox } from "./proposal-inbox.js";
 import { SourceChatUpdates } from "./source-chat-updates.js";
 import { DayPlanning } from "./day-planning.js";
@@ -65,9 +66,10 @@ function sleep(ms: number, signal: AbortSignal) {
     signal.addEventListener("abort", finish, { once: true });
   });
 }
+const MAX_JSON_BYTES = 768 * 1024;
 function boundedJson(value: unknown): string {
   const json = JSON.stringify(value, null, 2);
-  if (Buffer.byteLength(json) > 768 * 1024) throw new PolicyError("The dossier is too large for one response. Open it in the 247C panel.");
+  if (Buffer.byteLength(json) > MAX_JSON_BYTES) throw new PolicyError("The dossier is too large for one response. Open it in the 247C panel.");
   return json;
 }
 
@@ -315,9 +317,9 @@ export default async function plugin(bb: BbPluginApi) {
     execute(input, ctx) { const session = timeCaller(ctx.threadId, input.taskId); return boundedJson(days.report({ ...input, ...(session ? { taskId: session.taskId } : {}) })); },
   });
   bb.agents.registerTool({
-    name: "c247_sync_status", description: "Read recent 247C Gmail/Slack/Jira update runs and per-source successful checkpoints. No external queries or model run is started. For pending changes, open the 247C Updates panel.",
-    parameters: z.object({}).strict(),
-    execute() { const { candidates: _candidates, ...state } = sync.store.state(); return boundedJson(state); },
+    name: "c247_sync_status", description: "Read recent 247C source checks and successful checkpoints. For older checks pass nextBefore as before. Large individual records have summarized=true with receipt counts and short diagnostics. This local read starts no checks. See Updates for full details.",
+    parameters: z.object({ before: idSchema.optional() }).strict(),
+    execute({ before }) { return boundedJson(sync.store.statusPage(SOURCE_PAGE_BYTES, before)); },
   });
   bb.agents.registerTool({
     name: "c247_sync_start", description: "Start a 247C source update check only on user request, with their chosen provider and model. Uses the configured Thread project and its default folder, or this thread's project/workspace when unset. since=null resumes each source's last complete checkpoint (first run: last 24 hours); explicit since is an ISO timestamp with timezone. Optional sourceSince overrides the start for individual sources (gmail, slack, jira), for example to recover Gmail while other sources resume normally. Creates a collector chat, never applies task changes. Human review is in the Updates panel. Use the native panel composer when model/account choice is needed.",
@@ -612,7 +614,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb 247c new <title> [--json]
   bb 247c chat <task-id> [--json]
   bb 247c propose <task-id> <revision> '<draft-json>' [--json]
-  bb 247c sync [--json]
+  bb 247c sync [--before <run-id>] [--json]
   bb 247c sync-start '<request-json>' [--json]
   bb 247c sync-ingest '<request-json>' --json
   bb 247c sync-supplement <run-id> '<suggestions-json-array>' --json
@@ -631,7 +633,7 @@ Use the 247C panel to approve, archive or finish sessions.
       { name: "new", summary: "Record an explicitly requested task", usage: "bb 247c new <title> [--json]" },
       { name: "chat", summary: "Open the work chat for a task with the configured account and model, or return the active one", usage: "bb 247c chat <task-id> [--json]" },
       { name: "propose", summary: "Submit a pending evidence-backed patch", usage: "bb 247c propose <task-id> <revision> '<draft-json>' [--json]" },
-      { name: "sync", summary: "Read source-update history and checkpoints", usage: "bb 247c sync [--json]" },
+      { name: "sync", summary: "Read source-update history and checkpoints", usage: "bb 247c sync [--before <run-id>] [--json]" },
       { name: "sync-start", summary: "Start a source check with an explicit BB execution request", usage: "bb 247c sync-start '<request-json>' [--json]" },
       { name: "sync-ingest", summary: "Import a configured local collector bundle as pending proposals; never applies task changes", usage: "bb 247c sync-ingest '<request-json>' --json" },
       { name: "sync-supplement", summary: "Recover missing pending suggestions from a completed saved export on user request; preserves existing results and checkpoints", usage: "bb 247c sync-supplement <run-id> '<suggestions-json-array>' --json" },
@@ -670,8 +672,8 @@ Use the 247C panel to approve, archive or finish sessions.
           const result = await openReview(target);
           if (!result.opened) throw new PolicyError("Could not open this comparison. Check the thread storage path, file header line and local Mac window support.");
           value = result;
-        } else if (command === "sync" && args.length === 0) {
-          const { candidates: _candidates, ...state } = sync.store.state(); value = state;
+        } else if (command === "sync" && (!args.length || (args.length === 2 && args[0] === "--before"))) {
+          value = sync.store.statusPage(MAX_JSON_BYTES, args.length ? idSchema.parse(args[1]) : undefined);
         } else if (command === "sync-ingest" && args.length === 1) {
           independentCaller(ctx.threadId);
           value = await importSourceBundle(sync.store, (await settings.get()).sourceImportRoot, rpcContract.syncImport.input.parse(JSON.parse(args[0])), importAnalysis);

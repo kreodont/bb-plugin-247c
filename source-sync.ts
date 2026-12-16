@@ -352,6 +352,18 @@ Incomplete check: ${problems.join("; ")}.`.slice(0, 4000) } : {}) };
   });
 }
 
+// A single check can carry more receipt IDs than fit in an agent response.
+// Retain the outcome and counts. The saved run keeps its complete diagnostics.
+function briefStatus(run: SyncRun) {
+  const excerpt = (text: string, limit: number) => text.length <= limit ? text : text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "") + "…";
+  const { id, status, startedAt, finishedAt, until, ranges, threadId, collection, analysis, suggestions, duplicates, error } = run;
+  const reports = run.reports.map(({ callRefs, detail, ...fields }) => ({
+    ...fields, callCount: callRefs.length, detail: excerpt(detail, 200),
+  }));
+  return { id, status, startedAt, finishedAt, until, ranges, threadId, collection, analysis, suggestions, duplicates,
+    error: error === null ? null : excerpt(error, 1000), reports, summarized: true };
+}
+
 export class SourceSyncStore {
   readonly storage: SourceStorage;
   private readonly missingSlackViews = new Map<string, { raw: string; run: SyncRun }>();
@@ -476,12 +488,39 @@ export class SourceSyncStore {
     return (this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE status='pending' ORDER BY rowid").all() as Row[])
       .map(row => syncCandidateSchema.parse(JSON.parse(String(row.value_json))));
   }
+  private statusSummary() {
+    const pending = Number((this.repo.db.prepare("SELECT count(*) AS n FROM source_sync_candidates WHERE status='pending'").get() as Row).n);
+    const checkpoints = this.checkpoints(), initial = this.initialSince();
+    const ranges = syncRanges(checkpoints, null, now(), initial);
+    return { pending, checkpoints, nextSince: { ...initial, ...Object.fromEntries(Object.entries(checkpoints).filter(([, value]) => value !== null)), ...Object.fromEntries(SYNC_SOURCES.map((source) => [source, ranges[source].since])) } as Record<string, string> };
+  }
   state() {
     const runs = (this.repo.db.prepare("SELECT id FROM source_sync_runs ORDER BY rowid DESC LIMIT 30").all() as Row[]).map((row) => this.run(String(row.id)));
-    const pending = Number((this.repo.db.prepare("SELECT count(*) AS n FROM source_sync_candidates WHERE status='pending'").get() as Row).n);
-    const checkpoints = this.checkpoints();
-    const ranges = syncRanges(checkpoints, null, now(), this.initialSince());
-    return { runs, candidates: this.candidates(), pending, checkpoints, nextSince: { ...this.initialSince(), ...Object.fromEntries(Object.entries(checkpoints).filter(([, value]) => value !== null)), ...Object.fromEntries(SYNC_SOURCES.map((source) => [source, ranges[source].since])) } as Record<string, string> };
+    return { runs, candidates: this.candidates(), ...this.statusSummary() };
+  }
+  statusPage(maxBytes: number, before?: string) {
+    // New checks can start between reads. An exclusive run ID keeps the next
+    // page stable even when the most recent row changes.
+    const cursor = before === undefined ? undefined : this.repo.db.prepare("SELECT rowid FROM source_sync_runs WHERE id=?").get(before) as { rowid: number } | undefined;
+    if (before !== undefined && !cursor) throw new PolicyError("Source check cursor not found.");
+    const rows = (cursor
+      ? this.repo.db.prepare("SELECT id FROM source_sync_runs WHERE rowid<? ORDER BY rowid DESC LIMIT 31").all(cursor.rowid)
+      : this.repo.db.prepare("SELECT id FROM source_sync_runs ORDER BY rowid DESC LIMIT 31").all()) as { id: string }[];
+    const summary = this.statusSummary();
+    const runs: (SyncRun | ReturnType<typeof briefStatus>)[] = [];
+    let nextBefore: string | null = null;
+    const fits = (items: typeof runs, nextBefore: string | null) =>
+      Buffer.byteLength(JSON.stringify({ ...summary, runs: items, nextBefore }, null, 2)) <= maxBytes;
+    for (const { id } of rows.slice(0, 30)) {
+      const run = this.run(id);
+      const next = runs.length + 1 < rows.length ? id : null;
+      const entry = fits([run], next) ? run : briefStatus(run);
+      if (!fits([...runs, entry], next)) break;
+      runs.push(entry);
+      nextBefore = next;
+    }
+    if (rows.length && !runs.length) throw new PolicyError("The source check summary exceeds the status page size.");
+    return { ...summary, runs, nextBefore };
   }
   private taskSnapshots(): TaskDossier[] {
     // The task-card list is a capped UI view, not the source-check catalogue.
