@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type PluginAppBuilder,
   experimental_Diff as Diff,
+  experimental_SourceCode as Source,
   experimental_useCodeTheme,
   useRpc,
   type PluginFileOpenerProps,
@@ -22,7 +23,7 @@ import { FileBrowser } from "./components/FileBrowser.js";
 import { ComparisonPanel } from "./components/ComparisonPanel.js";
 import { PatchPanel } from "./components/PatchPanel.js";
 import { OpenPatchWindow } from "./window-links.js";
-import { isPatchPath, parsePatch, patchPreview, type PatchPreview } from "./lib/patch.js";
+import { isPatchPath, parsePatch, patchPreview, type PatchFile, type PatchPreview } from "./lib/patch.js";
 import {
   EDITOR_COMMANDS,
   copy,
@@ -111,6 +112,9 @@ function MonacoFileOpener({
   }, []);
 
   const save = useCallback(() => controllerRef.current?.save(), []);
+  const loadVersions = useCallback((file: PatchFile) => rpc.call("editorFullFile", {
+    path: activePath, source, line: file.startLine, section: file.patch,
+  }), [activePath, source, rpc]);
   const reveal = async () => {
     if (isRevealing) return;
     setIsRevealing(true);
@@ -432,7 +436,7 @@ function MonacoFileOpener({
       />
       {available && preview !== null && (
         <PatchPanel key={activePath} path={displayPath} preview={preview} onRaw={showEditor}
-          Diff={Diff} onCopy={link => void copy(link, "File diff link copied")}
+          Diff={Diff} Source={Source} loadVersions={loadVersions} onCopy={link => void copy(link, "File diff link copied")}
           actions={selectedFile && <OpenPatchWindow path={displayPath} line={selectedFile.startLine} saved={saved} />}
           canCopy={saved}
           onSelect={index => setPreview({ ...preview, index })} />

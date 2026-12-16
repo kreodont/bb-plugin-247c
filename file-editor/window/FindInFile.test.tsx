@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 it("handles only Command-F, including physical F in another layout, and releases shortcuts on unmount", () => {
-  const view = render(<FindInFile body={body} file={file} raw />);
+  const view = render(<FindInFile body={body} file={file} mode="raw" />);
   expect(button("Find in diff").title).toBe("Find in diff (⌘F)");
   expect(button("Find in diff").getAttribute("aria-keyshortcuts")).toBe("Meta+f");
   expect(fireEvent.keyDown(window, { key: "s", code: "KeyS", metaKey: true })).toBe(true);
@@ -57,7 +57,7 @@ it("handles only Command-F, including physical F in another layout, and releases
 });
 
 it("wraps in both directions, clears marks on Escape and supports the native menu", () => {
-  render(<FindInFile body={body} file={file} raw />);
+  render(<FindInFile body={body} file={file} mode="raw" />);
   fireEvent(window, new Event("find-in-diff"));
   fireEvent.change(search(), { target: { value: "one" } });
   fireEvent.keyDown(search(), { key: "Enter", shiftKey: true });
@@ -81,8 +81,24 @@ it("wraps in both directions, clears marks on Escape and supports the native men
   expect(screen.queryByRole("searchbox")).toBeNull();
 });
 
+it("keeps the query and searches the active full file version when the patch is unchanged", () => {
+  const view = render(<FindInFile body={body} file={file} mode="diff" />);
+  fireEvent.keyDown(window, { key: "f", metaKey: true });
+  fireEvent.change(search(), { target: { value: "outside" } });
+  expect(screen.getByRole("status").textContent).toBe("No matches");
+  for (const [mode, text, count] of [["after", "outside outside", 2], ["before", "Outside", 1]] as const) {
+    const pre = document.createElement("pre");
+    pre.textContent = text;
+    body.current.replaceChildren(pre);
+    view.rerender(<FindInFile body={body} file={file} mode={mode} />);
+    expect(search().value).toBe("outside");
+    expect(screen.getByRole("status").textContent).toBe("1 of " + count);
+    expect(current()).toEqual([text.split(" ")[0]]);
+  }
+});
+
 it("searches the selected text and refreshes ranges after file and renderer changes", async () => {
-  const view = render(<FindInFile body={body} file={file} raw />);
+  const view = render(<FindInFile body={body} file={file} mode="raw" />);
   const selected = document.createRange();
   const node = body.current.firstChild!.firstChild!;
   selected.setStart(node, 1);
@@ -97,7 +113,7 @@ it("searches the selected text and refreshes ranges after file and renderer chan
   const shadow = host.attachShadow({ mode: "open" });
   const line = (html: string) => `<div data-content><div data-line="2" data-line-index="0,0">${html}</div></div>`;
   shadow.innerHTML = line("One");
-  view.rerender(<FindInFile body={body} file={{ ...file, path: "second.ts" }} raw={false} />);
+  view.rerender(<FindInFile body={body} file={{ ...file, path: "second.ts" }} mode="diff" />);
   expect(screen.getByRole("status").textContent).toBe("1 of 1");
   expect(current()).toEqual(["One"]);
   shadow.innerHTML = line("<span>O</span>NE");

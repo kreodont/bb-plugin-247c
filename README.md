@@ -364,10 +364,25 @@ links keep pointing at the changes under discussion.
 
 Open a `.diff` or `.patch` link to see file and line counts, select a file and
 review the changes. Wide panels have a filterable list. Narrow panels have a
-file selector. **Wrap** fits long lines. Review reads only the patch and never
-applies it. **Raw** opens the patch text itself for editing. Binary changes are
-identified without attempting a text comparison. Oversized or incomplete
-patches can be inspected in Raw within the editor's 8 MiB text limit.
+file selector. **Wrap** fits long lines. **Raw** opens the patch text itself
+for editing in BB. Binary changes are labeled. Oversized or incomplete patches
+can be inspected in Raw within the editor's 8 MiB text limit.
+
+Choose **Full file** beside **Unified** and **Split** to read the entire
+file at the reviewed revision. **After** shows the result. Choose **Before**
+to see the original. Added files have only **After** and deleted files have
+only **Before**. Switch back to a diff layout to resume the review. The
+viewer never applies patches or opens paths named in their headers.
+
+Workers save the extra context alongside the patch when it is safe to do so.
+To prepare it manually for `changes.diff`, repeat the same scoped Git diff
+with `--full-index -U1000000 --output=changes.diff.full`. For plain unified
+patches use `diff -U1000000` on the same saved copies. Check unchanged lines
+for secrets before saving the extra context. Each report and companion is
+limited to 8 MiB and 100,000 lines. The viewer checks the matching sections
+and available Git object IDs. Older reports still work. If the patch alone
+cannot establish the whole file and matching context is missing, **Full file**
+explains why the text is unavailable.
 
 Choose **Copy file diff link** beside a file to copy a Markdown link such as
 `[file.go](/workspace/review.diff:23)`. In BB the link selects that file
@@ -386,7 +401,8 @@ Press **⌘F** or click the magnifying glass to find text in the current file.
 Select a word first to use it as the query. Search ignores case, includes
 both sides of a change and counts shared lines once. **Enter** goes to the
 next match, **Shift+Enter** goes back and **Esc** closes the search bar.
-Switch files to repeat the search in another diff. In the BB editor,
+The query follows you between files and modes. In **Full file**, search
+includes unchanged lines in the selected version. In the BB editor,
 **⌘S** still saves changes.
 
 The window uses a local WebKit view with no network access. The plugin passes

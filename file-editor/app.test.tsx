@@ -82,12 +82,13 @@ function mount(
   path = base.path,
   tree: () => unknown = () => ({ entries: [], root: "/fixture", truncated: false }),
   editorAssets: () => unknown = () => ({ baseUrl: "/assets", expiresAtMs: 99999 }),
+  editorFullFile: (input: unknown) => unknown = () => null,
 ) {
   return renderSlot(
     registration,
     { ...base, path, experimental_lineRange: range },
     {
-      rpc: { editorAssets, editorRead: read, editorWrite: write, editorReveal: reveal, editorTree: tree },
+      rpc: { editorAssets, editorRead: read, editorFullFile, editorWrite: write, editorReveal: reveal, editorTree: tree },
     },
   );
 }
@@ -345,6 +346,74 @@ it.each(["report.diff", "changes.PATCH"])("opens %s as a navigable read-only rev
   expect(screen.getByTestId("bb-diff").dataset.path).toBe("other.md");
   expect(read).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
+});
+
+it("loads full versions on demand, keeps Wrap and scroll position and returns a repeated link to the diff", async () => {
+  const path = "walkthrough.diff", write = vi.fn();
+  const full = vi.fn().mockResolvedValueOnce({ before: "old\nlast\n", after: "new\nlast\n" })
+    .mockResolvedValueOnce({ after: "first\nsecond\n" });
+  const slot = mount(range(1), () => ({ ...file, content: patch }), write, undefined, path, undefined, undefined, full);
+  const body = (await screen.findByTestId("bb-diff")).parentElement!;
+  fireEvent.scroll(body, { target: { scrollTop: 140 } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Wrap" }));
+  expect(full).not.toHaveBeenCalled();
+  fireEvent.click(button("Full file"));
+  const source = await screen.findByTestId("bb-source-code");
+  expect(source.dataset).toMatchObject({ path: "file.ts", overflow: "wrap" });
+  expect(source.textContent).toBe("new\nlast\n");
+  expect(full).toHaveBeenCalledWith(expect.objectContaining({ path, line: 1, section: patch.slice(0, patch.indexOf("--- /dev/null")) }));
+  expect(button("After").getAttribute("aria-pressed")).toBe("true");
+  expect(button("Unified").getAttribute("aria-pressed")).toBe("false");
+  fireEvent.scroll(source.parentElement!, { target: { scrollTop: 320 } });
+  fireEvent.click(button("Before"));
+  expect(screen.getByTestId("bb-source-code").textContent).toBe("old\nlast\n");
+  fireEvent.click(button("After"));
+  expect(screen.getByTestId("bb-source-code").parentElement!.scrollTop).toBe(320);
+  fireEvent.click(button("Split"));
+  expect(screen.getByTestId("bb-diff").parentElement!.scrollTop).toBe(140);
+  fireEvent.click(button("Full file"));
+  expect(full).toHaveBeenCalledOnce();
+  fireEvent.click(button("Next file"));
+  expect((await screen.findByTestId("bb-source-code")).textContent).toBe("first\nsecond\n");
+  expect(screen.queryByRole("button", { name: "Before" })).toBeNull();
+  expect(full).toHaveBeenCalledTimes(2);
+  slot.lifecycle.rerender(<Component {...base} path={path} experimental_lineRange={range(1)} />);
+  expect((await screen.findByTestId("bb-diff")).dataset).toMatchObject({ view: "split", path: "file.ts" });
+  expect(create).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("shows only the old side of a deletion and never uses a late response from another file", async () => {
+  const content = patch.replace("--- /dev/null\n+++ b/other.md\n@@ -0,0 +1,2 @@\n+first\n+second",
+    "--- a/other.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-removed");
+  let resolve!: (value: { after: string }) => void;
+  const full = vi.fn().mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce({ before: "removed\n" });
+  mount(null, () => ({ ...file, content }), undefined, undefined, "removed.patch", undefined, undefined, full);
+  fireEvent.click(await screen.findByRole("button", { name: "Full file" }));
+  expect(await screen.findByText("Loading full file…")).toBeTruthy();
+  fireEvent.click(button("Next file"));
+  expect((await screen.findByTestId("bb-source-code")).textContent).toBe("removed\n");
+  await act(async () => { resolve({ after: "wrong file" }); });
+  expect(button("Before").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: "After" })).toBeNull();
+  expect(screen.getByTestId("bb-source-code").textContent).toBe("removed\n");
+});
+
+it("keeps legacy patches usable and renders empty or unusually long files without starting a highlighter", async () => {
+  const text = "a".repeat(17_000);
+  const full = vi.fn().mockRejectedValueOnce(new Error("Missing")).mockResolvedValueOnce({ after: "" })
+    .mockResolvedValueOnce({ after: text });
+  mount(null, () => ({ ...file, content: patch }), undefined, undefined, "report.diff", undefined, undefined, full);
+  fireEvent.click(await screen.findByRole("button", { name: "Full file" }));
+  expect(await screen.findByText(/no matching full file/)).toBeTruthy();
+  fireEvent.click(button("Unified"));
+  expect(screen.getByTestId("bb-diff").textContent).toContain("+new");
+  fireEvent.click(button("Next file"));
+  fireEvent.click(button("Full file"));
+  expect(await screen.findByText("Empty file")).toBeTruthy();
+  fireEvent.click(button("Previous file"));
+  expect((await screen.findByText(text)).tagName).toBe("PRE");
+  expect(screen.queryByTestId("bb-source-code")).toBeNull();
 });
 
 it("keeps identical names distinguishable in the compact selector and links by section", async () => {

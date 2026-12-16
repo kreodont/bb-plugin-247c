@@ -28,6 +28,13 @@ export const editorRpcContract = defineRpcContract({
     input: z.null(),
     output: z.object({ baseUrl: z.string(), expiresAtMs: z.number() }),
   },
+  editorFullFile: {
+    input: fileSchema.extend({
+      line: z.number().int().min(1).max(100_000),
+      section: z.string().max(8 * 1024 * 1024),
+    }),
+    output: z.object({ before: z.string().optional(), after: z.string().optional() }).nullable(),
+  },
   editorRead: {
     input: fileSchema.extend({ comparisonPath: z.string().min(1).max(4096).optional() }),
     output: z.discriminatedUnion("kind", [

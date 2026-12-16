@@ -21,8 +21,13 @@ export function useDiffView() {
   return { panel, width, view, setChoice, wrap, setWrap };
 }
 
-export function DiffModes({ layout }: { layout: ReturnType<typeof useDiffView> }) {
+export function DiffModes({ layout, fullFile, raw }: {
+  layout: ReturnType<typeof useDiffView>;
+  fullFile?: { active: boolean; change: (active: boolean) => void };
+  raw?: boolean;
+}) {
   const { view, setChoice, wrap, setWrap } = layout;
+  const selected = fullFile?.active || raw ? undefined : view;
   return (
     <div className="ml-auto flex items-center gap-2">
       <label className="flex cursor-pointer items-center gap-1 text-muted-foreground">
@@ -31,11 +36,16 @@ export function DiffModes({ layout }: { layout: ReturnType<typeof useDiffView> }
       </label>
       <div role="group" aria-label="Diff layout" className="flex shrink-0 gap-0.5 rounded-md border border-border p-0.5">
         {(["unified", "split"] as const).map((value) => (
-          <button key={value} type="button" aria-pressed={view === value} onClick={() => setChoice(value)}
-            className={cn(controlStyle, view === value && "bg-state-hover text-foreground")}>
+          <button key={value} type="button" aria-pressed={selected === value}
+            onClick={() => { fullFile?.change(false); setChoice(value); }}
+            className={cn(controlStyle, selected === value && "bg-state-hover text-foreground")}>
             {value === "unified" ? "Unified" : "Split"}
           </button>
         ))}
+        {fullFile && <button type="button" aria-pressed={fullFile.active} onClick={() => fullFile.change(true)}
+          className={cn(controlStyle, fullFile.active && "bg-state-hover text-foreground")}>
+          Full file
+        </button>}
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 /// <reference lib="dom.iterable" />
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { controlStyle, DiffNavigation } from "../components/DiffControls.js";
+import type { ReviewMode } from "../components/PatchPanel.js";
 import type { PatchFile } from "../lib/patch.js";
 import { findMatches, revealMatch } from "./search.js";
 
@@ -25,9 +26,10 @@ function selectedText(body: HTMLElement | null) {
   if (text.trim() && !/[\r\n]/.test(text)) return text;
 }
 
-type Props = { body: RefObject<HTMLDivElement | null>; file: PatchFile; raw: boolean };
+type Props = { body: RefObject<HTMLDivElement | null>; file: PatchFile; mode: ReviewMode };
 
-export function FindInFile({ body, file, raw }: Props) {
+export function FindInFile({ body, file, mode }: Props) {
+  const label = mode === "before" || mode === "after" ? "Find in file" : "Find in diff";
   const button = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [request, setRequest] = useState(0);
@@ -90,7 +92,7 @@ export function FindInFile({ body, file, raw }: Props) {
     if (root) observer.observe(root, { subtree: true, childList: true, characterData: true });
     refresh();
     return () => observer.disconnect();
-  }, [body, file, raw, open, query]);
+  }, [body, file, mode, open, query]);
   useLayoutEffect(() => highlight("diff-match", matches?.highlights ?? []), [matches]);
   useLayoutEffect(() => {
     const active = matches?.at(index);
@@ -109,14 +111,14 @@ export function FindInFile({ body, file, raw }: Props) {
   }, [body, matches, index]);
 
   return <>
-    <button ref={button} type="button" className={controlStyle} aria-label="Find in diff"
-      title="Find in diff (⌘F)" aria-keyshortcuts="Meta+f" aria-expanded={open} onClick={open ? close : show}>
+    <button ref={button} type="button" className={controlStyle} aria-label={label}
+      title={label + " (⌘F)"} aria-keyshortcuts="Meta+f" aria-expanded={open} onClick={open ? close : show}>
       <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.6">
         <circle cx="6.7" cy="6.7" r="4.8" />
         <path d="m10.3 10.3 4 4" strokeLinecap="round" />
       </svg>
     </button>
-    {open && <div role="search" aria-label="Find in diff" className="find-bar">
+    {open && <div role="search" aria-label={label} className="find-bar">
       <div className="find-field">
         <input ref={input} role="searchbox" aria-label="Find in this file" placeholder="Find in this file…"
           autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}

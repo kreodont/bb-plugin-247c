@@ -1,6 +1,6 @@
-import { Component, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type RefObject } from "react";
-import type { experimental_Diff } from "@get-bb/plugin-sdk/app";
-import { patchFileLink, type PatchFile, type PatchPreview } from "../lib/patch.js";
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type RefObject } from "react";
+import type { experimental_Diff, experimental_SourceCode } from "@get-bb/plugin-sdk/app";
+import { patchFileLink, type FileVersions, type PatchFile, type PatchPreview } from "../lib/patch.js";
 import { cn } from "../lib/utils.js";
 import { ChangeCount, controlStyle, DiffModes, DiffNavigation, useDiffView } from "./DiffControls.js";
 
@@ -24,17 +24,54 @@ class DiffBoundary extends Component<{ children: ReactNode; fallback: ReactNode 
 }
 
 export type PatchDiffProps = ComponentProps<typeof experimental_Diff>;
+export type SourceProps = ComponentProps<typeof experimental_SourceCode>;
+type Side = keyof FileVersions;
+export type ReviewMode = "diff" | "raw" | Side;
+type LoadVersions = (file: PatchFile) => Promise<FileVersions | null>;
 
-export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCopy, actions, showRaw, bodyRef }: {
+function FileContents({ content, path, wrap, Source }: {
+  content: string; path: string; wrap: boolean; Source: ComponentType<SourceProps>;
+}) {
+  // The compact patch can be tiny even for a generated or minified file.
+  const plain = useMemo(() => {
+    if (content.length > 1_048_576) return true;
+    const lines = content.split("\n", 10_002);
+    return lines.length > 10_001 || lines.some(line => line.length > 16_384);
+  }, [content]);
+  const text = <pre className={cn("p-3 font-mono text-xs", wrap && "whitespace-pre-wrap break-all")}>{content}</pre>;
+  if (plain) return text;
+  return (
+    <DiffBoundary fallback={text}>
+      <Source content={content} path={path} overflow={wrap ? "wrap" : "scroll"} />
+    </DiffBoundary>
+  );
+}
+
+function useVersions(file: PatchFile | undefined, full: boolean, load?: LoadVersions) {
+  const [loaded, setLoaded] = useState<{ file: PatchFile; versions: FileVersions | null }>();
+  const versions = file?.versions ?? (loaded?.file === file ? loaded?.versions : undefined);
+  useEffect(() => {
+    if (!full || !load || !file || file.binary || versions !== undefined) return;
+    let active = true;
+    void load(file).catch(() => null).then(result => { if (active) setLoaded({ file, versions: result }); });
+    return () => { active = false; };
+  }, [file, full, load, versions]);
+  return versions === undefined && (!load || file?.binary) ? null : versions;
+}
+
+export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, Source, loadVersions, onCopy, actions, showRaw, onPreview, bodyRef }: {
   preview: PatchPreview;
   path: string;
   canCopy: boolean;
   onSelect: (index: number) => void;
   onRaw: (line: number) => void;
   Diff: ComponentType<PatchDiffProps>;
+  Source: ComponentType<SourceProps>;
+  loadVersions?: LoadVersions;
   onCopy: (link: string) => void;
-  actions?: ReactNode;
+  actions?: ReactNode | ((view: ReviewMode) => ReactNode);
   showRaw?: boolean;
+  onPreview?: () => void;
   bodyRef?: RefObject<HTMLDivElement | null>;
 }) {
   const { review, index, target } = preview;
@@ -43,20 +80,44 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
   const [query, setQuery] = useState("");
   const files = "files" in review ? review.files : [];
   const file = files[index];
+  const [source, setSource] = useState<{ review: PatchPreview["review"]; target: typeof target; side: Side }>();
+  const full = !showRaw && source?.review === review && source.target === target;
+  const versions = useVersions(file, full, loadVersions);
+  const side = file?.kind === "Deleted" ? "before" : file?.kind === "Added" ? "after" : source?.side ?? "after";
+  const mode = showRaw ? "raw" : full ? side : "diff";
+  const content = versions?.[side];
+  const filePath = side === "before" && file?.oldPath ? file.oldPath : file?.path;
+  const positions = useRef(new Map<string, { top: number; left: number }>());
+  const location = index + ":" + mode;
   const link = file && patchFileLink(path, file);
   const localBody = useRef<HTMLDivElement>(null);
   const body = bodyRef ?? localBody;
   const activeRow = useRef<HTMLButtonElement>(null);
   const wide = width >= 920 && files.length > 1;
+  const compact = width > 0 && width < 510;
   // BB sends a fresh target object even on a repeated click in the same tab.
   useLayoutEffect(() => {
+    positions.current.clear();
     if (!target) return;
     setQuery("");
     if (body.current) {
       body.current.scrollTop = 0;
       body.current.scrollLeft = 0;
     }
-  }, [target]);
+  }, [target, review]);
+  useLayoutEffect(() => {
+    const area = body.current;
+    const previous = positions.current.get(location);
+    if (!area || !previous) return;
+    const restore = () => {
+      area.scrollTop = previous.top;
+      area.scrollLeft = previous.left;
+    };
+    restore();
+    // Both syntax renderers can install their shadow content after layout.
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  }, [body, location, target, versions]);
   useLayoutEffect(() => {
     activeRow.current?.scrollIntoView?.({ block: "nearest" });
   }, [wide, index, target, query]);
@@ -78,10 +139,13 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
       ) : (
         <>
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
-            <span className="font-medium">{files.length === 1 ? "1 file changed" : files.length + " files changed"}</span>
+            <span className="font-medium">{files.length === 1 ? "1 file" : files.length + " files"}{!compact && " changed"}</span>
             <ChangeCount {...review} />
-            <DiffModes layout={layout} />
-            {actions}
+            <DiffModes layout={layout} raw={showRaw} fullFile={{ active: full, change: active => {
+              if (showRaw) onPreview?.();
+              setSource(active ? { review, target, side: full ? side : "after" } : undefined);
+            } }} />
+            {typeof actions === "function" ? actions(mode) : actions}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1">
             {wide && (
@@ -117,6 +181,17 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
                 ) : (
                   <bdi dir="rtl" title={label(file)} className="min-w-20 flex-1 truncate text-left font-mono"><bdi>{label(file)}</bdi></bdi>
                 )}
+                {full && versions && (
+                  <div role="group" aria-label="File version" className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+                    {(["before", "after"] as const).map(value => versions[value] === undefined ? null : (
+                      <button key={value} type="button" aria-pressed={side === value}
+                        onClick={() => setSource({ review, target, side: value })}
+                        className={cn(controlStyle, side === value && "bg-state-hover text-foreground")}>
+                        {value === "before" ? "Before" : "After"}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {link && (
                   <button type="button" disabled={!canCopy} aria-label="Copy file diff link"
                     title={canCopy ? "Copy Markdown link to this file's diff" : "Save the patch to copy a file link"}
@@ -129,7 +204,7 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
                 )}
                 {files.length > 1 && (
                   <>
-                    <ChangeCount {...file} />
+                    {!(compact && full) && <ChangeCount {...file} />}
                     <span className="text-muted-foreground tabular-nums">{index + 1} / {files.length}</span>
                     <DiffNavigation unit="file"
                       previous={index > 0 ? () => onSelect(index - 1) : null}
@@ -137,8 +212,20 @@ export function PatchPanel({ preview, path, canCopy, onSelect, onRaw, Diff, onCo
                   </>
                 )}
               </div>
-              <div key={index} ref={body} className="min-h-0 min-w-0 flex-1 overflow-auto">
-                {showRaw ? (
+              <div key={location} ref={body} className="min-h-0 min-w-0 flex-1 overflow-auto"
+                onScroll={({ currentTarget }) => positions.current.set(location, { top: currentTarget.scrollTop, left: currentTarget.scrollLeft })}>
+                {full ? (
+                  content === undefined ? (
+                    <div className="p-5 text-muted-foreground" role="status">
+                      {file.binary ? "Binary files have no text preview." : versions === undefined ? "Loading full file…" :
+                        "This report has no matching full file. Ask the worker to save the full context for this revision."}
+                    </div>
+                  ) : content === "" ? (
+                    <div className="p-5 text-muted-foreground" role="status">Empty file</div>
+                  ) : (
+                    <FileContents content={content} path={filePath} wrap={wrap} Source={Source} />
+                  )
+                ) : showRaw ? (
                   <pre className={cn("p-3 font-mono text-xs", wrap && "whitespace-pre-wrap break-all")}>{file.patch}</pre>
                 ) : file.binary || file.tooLarge ? (
                   <div className="flex items-center justify-center gap-2 p-5 text-muted-foreground" role="status">
