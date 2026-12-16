@@ -29,13 +29,13 @@ export function patchPreview(review: PatchReview, target?: Target | null): Patch
   return index < 0 ? null : { review, index, target };
 }
 
-export function patchFileLink(path: string, file: Pick<PatchFile, "path" | "startLine">): string | null {
+export function patchFileLink(path: string, file?: Pick<PatchFile, "path" | "startLine">): string | null {
   // Only the user-opened patch is a link destination. A path from its
   // untrusted headers can supply the visible label, never the URL.
   if (!path || /[<>\r\n]/.test(path)) return null;
-  const name = file.path.split(/[\\/]/).pop() || "File";
+  const name = (file?.path ?? path).split(/[\\/]/).pop() || "File";
   const label = name.replace(/[\x00-\x1f\x7f]/g, " ").replace(/[\\[\]*<>\x60]|(?<!\w)_|_(?!\w)/g, "\\$&");
-  const destination = path + ":" + file.startLine;
+  const destination = file ? path + ":" + file.startLine : path;
   return "[" + label + "](" + (/[\s()]/.test(path) ? "<" + destination + ">" : destination) + ")";
 }
 

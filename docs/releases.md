@@ -1,3 +1,11 @@
+# 0.5.181
+
+Click an inline filename in a 247C worker reply to open its section in a
+saved diff. This works in earlier messages too. A nearby commit ID selects
+the revision. If several changes match, **Choose a diff** lists the options.
+Workers can use `bb 247c diff-links` to get exact Markdown links for files
+in the current thread. No database migration is required.
+
 # 0.5.180
 
 Choose **Full file** in the standalone comparison window or the BB panel

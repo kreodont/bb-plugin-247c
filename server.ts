@@ -7,6 +7,8 @@ import { BacklogReview, backlogSubmitSchema } from "./backlog.js";
 import { retainSourcePayloads } from "./source-retention.js";
 import { TaskSearch } from "./search-index.js";
 import { createFileEditorHandlers } from "./file-editor/server.js";
+import { workerPatches } from "./file-editor/worker-patches.js";
+import { patchFileLink } from "./file-editor/lib/patch.js";
 import { createReviewOpener } from "./file-editor/window/open.js";
 import { ExternalAnalysis } from "./external-analysis.js";
 import { scriptAnalysisResultSchema, scriptAnalysisSelectionInputSchema } from "./contracts.js";
@@ -132,7 +134,7 @@ export default async function plugin(bb: BbPluginApi) {
     backlogStart: input => backlog.start(input),
     backlogStop: ({ runId }) => backlog.stop(runId),
     backlogResume: ({ runId }) => backlog.resume(runId),
-    ...createFileEditorHandlers(bb, openReview),
+    ...createFileEditorHandlers(bb, openReview, id => repo.forThread(id)?.workerThreadId === id),
     search: input => search.search(input),
     searchRetry: () => search.retry(),
     pinnedFiles: () => pinnedFiles.list(),
@@ -469,6 +471,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb.events.on(event, async ({ thread }) => {
       await externalAnalysis.ended(thread.id);
       const session = repo.forThread(thread.id);
+      if (session?.workerThreadId === thread.id) bb.realtime.publish("worker-patches-changed", { threadId: thread.id });
       if (session && ACTIVE.has(session.status)) await runtime.tick(session.id);
       const run = sync.store.forThread(thread.id);
       if (run) await sync.tick(run.id);
@@ -588,6 +591,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb 247c local-patch [--json]
   bb 247c diff <absolute-patch-path> [--line N] [--json]
+  bb 247c diff-links [--json]
   bb 247c list [--history] [--json]
   bb 247c show <task-id> [--json]
   bb 247c knowledge [query] [--offset N] [--id entry-id] [--json]
@@ -606,6 +610,7 @@ Use the 247C panel to approve, archive or finish sessions.
     commands: [
       { name: "local-patch", summary: "Show local settings patch location and consistency without account values", usage: "bb 247c local-patch [--json]" },
       { name: "diff", summary: "Open a patch from this thread in a separate window on a local Mac", usage: "bb 247c diff <absolute-patch-path> [--line N] [--json]" },
+      { name: "diff-links", summary: "Get Markdown links to file sections in this thread's saved patches", usage: "bb 247c diff-links [--json]" },
       { name: "list", summary: "List task dossiers", usage: "bb 247c list [--history] [--json]" },
       { name: "show", summary: "Read a dossier and its evidence", usage: "bb 247c show <task-id> [--json]" },
       { name: "knowledge", summary: "Search conversation notes and imported documents", usage: "bb 247c knowledge [query] [--offset N] [--id entry-id] [--json]" },
@@ -636,6 +641,13 @@ Use the 247C panel to approve, archive or finish sessions.
             const path = patchPath(db.name), patch = path ? readPatch(path) : {};
             value = { path, mode: "managed", format: PATCH_FORMAT, settings: Object.keys(patch), matchesSettings: Object.entries(patch).every(([key, value]) => current[key as keyof typeof current] === value) };
           }
+        } else if (command === "diff-links" && args.length === 0) {
+          if (!ctx.threadId) throw new PolicyError("Run diff-links in the thread that owns the report.");
+          const reports = await workerPatches(bb, ctx.threadId);
+          value = reports.map(report => ({
+            report: report.relativePath, markdown: patchFileLink(report.path),
+            files: report.files.map(file => ({ path: file.path, line: file.startLine, markdown: patchFileLink(report.path, file) })),
+          }));
         } else if (command === "diff" && (args.length === 1 || (args.length === 3 && args[1] === "--line"))) {
           if (!ctx.threadId) throw new PolicyError("Open the diff from the thread that owns the report.");
           const target = rpcContract.editorOpenReview.input.parse({

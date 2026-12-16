@@ -18,6 +18,34 @@ it.each(["C:/work", String.raw`\\server\share\work`])("reads verification artifa
   expect(f.harness.inspection.sdk.callsTo("files.read")[0][0]).toEqual({ hostId: "host_windows", rootPath: root, path: root.replace(/\//g, "\\") + String.raw`\docs\report.md` });
 });
 
+it("offers the same verified file links in the worker's UI and CLI without trusting caller-supplied paths", async () => {
+  const f = await setup();
+  const task = await f.create(), session = await f.start(task.id, task.revision);
+  const threadId = "thr_review", storageRootPath = "/thread-storage/" + threadId;
+  f.repo.saveSession({ ...session, workerThreadId: threadId });
+  const content = "intro\n--- a/src/file.ts\n+++ b/src/file.ts\n@@ -1 +1 @@\n-old\n+new\n";
+  const path = "changes-12345ab.diff";
+  f.harness.sdk.stub("threads.storageLocation", () => ({ hostId: "host_test", storageRootPath }));
+  f.harness.sdk.stub("threads.storageFiles", ({ query }) => ({
+    storageRootPath, files: query === ".diff" ? [{ name: path, path }] : [], truncated: false,
+  }));
+  f.harness.sdk.stub("files.read", () => ({ content, contentEncoding: "utf8", sha256: "a".repeat(64), sizeBytes: content.length }));
+  expect(await f.harness.behavior.callRpc("editorWorkerPatches", { threadId: "thr_elsewhere" })).toEqual([]);
+  expect(f.harness.inspection.sdk.callsTo("threads.storageLocation")).toHaveLength(0);
+  expect(await f.harness.behavior.callRpc("editorWorkerPatches", { threadId })).toMatchObject([
+    { path: storageRootPath + "/" + path, files: [{ path: "src/file.ts", startLine: 2 }] },
+  ]);
+  const result = await f.harness.behavior.runCli(["diff-links", "--json"], { threadId });
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout!)).toEqual([{
+    report: path, markdown: "[changes-12345ab.diff](/thread-storage/thr_review/changes-12345ab.diff)",
+    files: [{ path: "src/file.ts", line: 2, markdown: "[file.ts](/thread-storage/thr_review/changes-12345ab.diff:2)" }],
+  }]);
+  expect((await f.harness.behavior.runCli(["diff-links", "/somewhere/else"], { threadId })).exitCode).toBe(1);
+  expect((await f.harness.behavior.runCli(["diff-links"])).exitCode).toBe(1);
+  expect(f.harness.inspection.sdk.callsTo("files.write")).toHaveLength(0);
+});
+
 describe("Dossier kernel behind BB RPC", () => {
   it("records exactly one task per request, and rejects reusing that request for another title", async () => {
     const f = await setup();

@@ -9,6 +9,7 @@ import { editorHostContract } from "./host-contract.js";
 import { createReviewOpener } from "./window/open.js";
 import { isPatchPath, parsePatch } from "./lib/patch.js";
 import { attachFullFiles } from "./full-files.js";
+import { workerPatches } from "./worker-patches.js";
 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 
@@ -19,7 +20,9 @@ const ASSET_LEASE_TTL_MS = 60 * 60 * 1000;
 const ASSET_LEASE_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
 
-export function createFileEditorHandlers(bb: BbPluginApi, openReview = createReviewOpener(bb)): PluginRpcHandlers<typeof editorRpcContract> {
+export function createFileEditorHandlers(
+  bb: BbPluginApi, openReview = createReviewOpener(bb), isWorker: (threadId: string) => boolean = () => false,
+): PluginRpcHandlers<typeof editorRpcContract> {
   const host = bb.hosts.experimental_client({ contract: editorHostContract });
   let assetLease: { baseUrl: string; expiresAtMs: number } | null = null;
 
@@ -127,6 +130,7 @@ export function createFileEditorHandlers(bb: BbPluginApi, openReview = createRev
   }
 
   return {
+    editorWorkerPatches: ({ threadId }) => isWorker(threadId) ? workerPatches(bb, threadId) : [],
     editorOpenReview: openReview,
     editorAssets: () => assets(),
 
