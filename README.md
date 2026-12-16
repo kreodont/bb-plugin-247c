@@ -206,7 +206,8 @@ status filters and links to the task, chat and matching message.
 In a 247C chat, **Command+F** on macOS or **Ctrl+F** on Windows/Linux opens
 **Find in thread**. It searches your messages and assistant replies, including
 older messages outside the visible history. It matches literal text without
-regard to case. Results show one excerpt per matching message, newest first.
+regard to case, even across bold text, inline code and link labels.
+Results show one excerpt per matching message, newest first.
 Click a result or use **Enter** and **Shift+Enter** to move between messages.
 **Esc** closes Find. In an embedded conversation, choosing a message opens
 the thread at that message.

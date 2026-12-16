@@ -5,6 +5,7 @@ import { renderSlot, type RenderedSlot, type RenderSlotOptions } from "@get-bb/p
 import { SearchShortcut, searchAction, selectedSearchText } from "./search-shortcut.js";
 import { SearchPage, prepareSearch } from "./search-ui.js";
 import { NavigationFrame, useNavigationGuard } from "./navigation.js";
+import { messageText } from "./thread-find.js";
 
 const mounts: RenderedSlot[] = [];
 afterEach(() => {
@@ -119,6 +120,40 @@ it("highlights loaded messages and newly rendered rows without changing links, c
   expect(highlights.size).toBe(0);
   expect(link.outerHTML).toBe('<a href="/reference">a+b</a>');
   expect(text.nodeValue).toBe("A+B");
+});
+
+it("finds a selected phrase spanning Markdown, code and a filename link, including nested text nodes", async () => {
+  const highlights = new Map<string, Set<Range>>();
+  vi.stubGlobal("Highlight", Set);
+  vi.stubGlobal("CSS", { ...globalThis.CSS, highlights });
+  const source = "## **File**: [src/core_test.go](/changes.diff:21) (version `abc1234`)";
+  const timeline = vi.fn().mockResolvedValue(page([message(44, source)]));
+  const slot = mount(() => <><SearchShortcut /><div data-thread-window="">
+    <div data-message-column="assistant"><div data-markdown-preview="">
+      <h2><strong>File</strong>: <code><a href="/reference">src/core_test.go</a></code> (version <code>abc1234</code>)</h2>
+    </div></div>
+  </div></>, { ...work, sdk: { threads: { timeline } } });
+  const heading = slot.getByRole("heading"), original = heading.innerHTML;
+  select(heading);
+  shortcut(heading);
+  const hit = await slot.findByText("File: src/core_test.go (version abc1234)");
+  expect(hit.tagName).toBe("MARK");
+  await waitFor(() => {
+    const ranges = Array.from(highlights.get("c247-thread-match") ?? []);
+    expect(ranges.map(range => range.toString())).toEqual([heading.textContent]);
+  });
+  expect(heading.innerHTML).toBe(original);
+  expect(slot.getByRole("search").textContent).not.toContain("/changes.diff");
+  expect(slot.inspection.sdkCalls).toHaveLength(1);
+});
+
+it("keeps literal code and punctuation while matching formatted lists, tables and quotes", () => {
+  expect(messageText("## File: `src/path_test.go`\n\n**What it does.** See [notes](/docs)."))
+    .toBe("File: src/path_test.go What it does. See notes.");
+  expect(messageText("Use `a < 2 && b > 3` and **a+b**.")).toBe("Use a < 2 && b > 3 and a+b.");
+  expect(messageText("```text\n**literal** [link](value)\n```")).toBe("**literal** [link](value)");
+  expect(messageText("- First *test*\n- Second `value`\n\n> end")).toBe("First test Second value end");
+  expect(messageText("| Column | Next |\n|---|---|\n| `one` | **two** |")).toBe("Column Next one two");
 });
 
 it("discards late pages on close and reads the new conversation state on reopening", async () => {
