@@ -1,3 +1,11 @@
+# 0.5.184
+
+Edit **Minutes to add** in a session proposal before accepting it. Choose
+**Set to 0** to save selected records and knowledge without adding time.
+The daily total preview updates as you type. Both individual and bulk
+acceptance use the edited amount. Review history keeps the original estimate
+and your decision. No database migration is required.
+
 # 0.5.183
 
 Find in thread now matches selected phrases that span formatted text,

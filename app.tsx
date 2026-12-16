@@ -21,6 +21,7 @@ import { useUpdaterHealth, UpdaterHealthBanner, UpdaterHealthBadge, UpdaterHealt
 import { PlanningTimeZone, usePlanningTimeZone } from "./day-zone.js";
 import { proposalParts, sourceParts } from "./proposal-parts.js";
 import { usePartSelection, PartReviewNote, partOutcome } from "./review-parts-ui.js";
+import { reviewTime, ReviewTimeSection } from "./review-time-ui.js";
 import { TaskViewMarker } from "./task-view-marker.js";
 import { TaskSources } from "./task-sources-ui.js";
 import { sourceHref, sourceUrl } from "./task-sources.js";
@@ -562,7 +563,9 @@ function DisplayValue({ value }: { value: unknown }) {
   return <span className="whitespace-pre-wrap break-words">{String(value)}</span>;
 }
 
-function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection, onPartSelection, inChat }: { partSelection?: string[]; onPartSelection?: (parts: string[] | undefined) => void; discuss?: (sessionId: string) => void; inChat?: { leave: () => void }; proposal: Dossier["proposals"][number]; dossier: ReviewDossier; action: (fn: () => Promise<unknown>) => Promise<boolean>; busy: boolean }) {
+function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection, onPartSelection, minutesDraft, onMinutesChange, inChat }: {
+  minutesDraft?: string; onMinutesChange?: (text: string) => void;
+  partSelection?: string[]; onPartSelection?: (parts: string[] | undefined) => void; discuss?: (sessionId: string) => void; inChat?: { leave: () => void }; proposal: Dossier["proposals"][number]; dossier: ReviewDossier; action: (fn: () => Promise<unknown>) => Promise<boolean>; busy: boolean }) {
   const rpc = useUxRpc();
   const navigate = useBbNavigate();
   const update = dossier.sessionUpdates.find((u) => u.proposalId === proposal.id);
@@ -571,9 +574,18 @@ function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection,
   const selection = usePartSelection(proposal.id, proposalParts(proposal.changes, update?.extraction), busy || proposal.status === "approved", onPartSelection, partSelection,
     stale ? "Refreshing keeps the selected parts pending. Unchecked parts are discarded from the replacement and preserved in history." : undefined);
   const completing = proposal.changes.status?.value === "done" && selection.picked.includes("field:status");
-  const decide = (decision: "accept" | "reject") => action(() => selection.all
-    ? decision === "accept" ? rpc.call("accept", { proposalId: proposal.id, revision: dossier.task.revision }) : rpc.call("reject", { proposalId: proposal.id })
-    : rpc.call("reviewParts", { kind: "proposal", id: proposal.id, revision: dossier.task.revision, decision, parts: selection.picked, requestId: crypto.randomUUID() }));
+  const [localDraft, setLocalDraft] = useState<{ id: string; text: string }>();
+  const text = onMinutesChange ? minutesDraft : localDraft?.id === proposal.id ? localDraft.text : undefined;
+  const time = reviewTime(update, pending ? text : undefined, pending ? selection.picked : undefined);
+  const acceptedTime = proposal.partReview?.accepted.includes("reportedTime")
+    ? dossier.sessionUpdates.find(u => u.proposalId === proposal.partReview?.acceptedId) : proposal.status === "applied" ? update : undefined;
+  const decide = (decision: "accept" | "reject") => {
+    if (decision === "accept" && time?.error) return;
+    const change = decision === "accept" ? time?.change : undefined;
+    return action(() => selection.all
+      ? decision === "accept" ? rpc.call("accept", { proposalId: proposal.id, revision: dossier.task.revision, ...change }) : rpc.call("reject", { proposalId: proposal.id })
+      : rpc.call("reviewParts", { kind: "proposal", id: proposal.id, revision: dossier.task.revision, decision, parts: selection.picked, requestId: crypto.randomUUID(), ...change }));
+  };
   const discussing = dossier.sessions.some((s) => ACTIVE.has(s.status) && s.discussionProposalId === proposal.id);
   const changingStatusDuringWork = Boolean(proposal.changes.status && statusNeedsStoppedSession(dossier.task.status, proposal.changes.status.value)) && selection.picked.includes("field:status") && dossier.sessions.some((s) => ACTIVE.has(s.status));
   const allEvidence = [...dossier.facts.map((f) => ({ ref: f.id, text: f.text })), ...proposal.evidence];
@@ -588,14 +600,11 @@ function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection,
         <h3 className="text-sm font-medium">Reported time: 0 minutes</h3>
         <p className="mt-2 text-sm">{update.extraction.reportedTime.reason}</p>
       </section>}
-      {!!update.extraction.reportedTime?.minutes && update.reportedTimeContext && <section aria-label="Reported time proposal" className="rounded-lg border border-primary/20 bg-primary/5 p-3">
-        <h3 className="text-sm font-medium">{pending ? selection.checkbox("reportedTime", "Reported time") : "Reported time" + partOutcome(proposal.partReview, "reportedTime")}</h3>
-        <p className="mt-2 text-sm">{update.reportedTimeContext.date}: {formatMinutes(update.reportedTimeContext.beforeMinutes)} → {formatMinutes((update.reportedTimeContext.beforeMinutes ?? 0) + update.extraction.reportedTime.minutes)}</p>
-        <p className="mt-1 text-sm">Add {formatMinutes(update.extraction.reportedTime.minutes)} for this session.</p>
-        {update.extraction.reportedTime.workSummary && <p className="mt-2 text-sm">{update.extraction.reportedTime.workSummary}</p>}
-        <p className="mt-2 whitespace-pre-wrap text-sm">{update.extraction.reportedTime.reason}</p>
-        <p className="mt-2 text-xs text-muted-foreground">Estimated human work, including reading and checking. Saved only when this part is accepted. Discuss the review to correct the estimate.</p>
-      </section>}
+      {time && <ReviewTimeSection time={time}
+        heading={pending ? selection.checkbox("reportedTime", "Reported time") : "Reported time" + partOutcome(proposal.partReview, "reportedTime")}
+        acceptedMinutes={acceptedTime?.acceptedReportedMinutes ?? acceptedTime?.extraction.reportedTime?.minutes}
+        onChange={pending ? onMinutesChange ?? (text => setLocalDraft({ id: proposal.id, text })) : undefined}
+        disabled={busy || stale || discussing || proposal.status === "approved"} />}
       {update.extraction.facts.length > 0 && <section><h3 className="mb-3 text-sm font-medium">Dossier records · {update.extraction.facts.length}</h3><div className="space-y-3">{update.extraction.facts.map((fact, i) => <div key={i} className="rounded-lg bg-muted/30 p-3"><div className="text-xs text-muted-foreground">{pending ? selection.checkbox(`fact:${i}`, `Record ${i + 1}: ${factNames[fact.kind]}`) : factNames[fact.kind] + partOutcome(proposal.partReview, `fact:${i}`)}</div><p className="mt-1 whitespace-pre-wrap break-words text-sm">{fact.text}</p><details className="mt-2"><summary className="cursor-pointer text-xs text-muted-foreground">Conversation quotes</summary>{fact.citations.map((citation, j) => <blockquote key={j} className="mt-2 border-l-2 border-border pl-3 text-sm"><p className="mb-1 text-xs text-muted-foreground">{update.speakers[citation.messageRef] === "user" ? "You" : update.speakers[citation.messageRef] === "assistant" ? "Assistant" : "Context"}</p><p className="whitespace-pre-wrap break-words">{citation.quote}</p>{update.sources[citation.messageRef] && update.sources[citation.messageRef].threadId !== update.threadId && <Button variant="ghost" size="sm" onClick={() => navigate.toThread(update.sources[citation.messageRef].threadId)}>From the previous conversation</Button>}</blockquote>)}</details></div>)}</div></section>}
       {update.extraction.knowledge.length > 0 && <section><h3 className="mb-3 text-sm font-medium">Knowledge to save · {update.extraction.knowledge.length}</h3><div className="space-y-3">{update.extraction.knowledge.map((entry, i) => <article key={i} className="rounded-lg border border-primary/20 bg-primary/5 p-3"><div className="text-sm font-medium">{pending ? selection.checkbox(`knowledge:${i}`, `Knowledge: ${entry.title}`) : entry.title + partOutcome(proposal.partReview, `knowledge:${i}`)}</div><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.body}</p>{entry.tags.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{entry.tags.join(" · ")}</p>}</article>)}</div></section>}
       {update.warnings.map((warning) => <p key={warning} className="text-xs text-muted-foreground">{warning}</p>)}
@@ -603,7 +612,7 @@ function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection,
       {pending && <p className="text-xs text-muted-foreground">{completing ? "Accepting the selected parts also marks the task as done." : "Accepting saves only the selected fields, records, knowledge and reported time."}</p>}
     </div>}
     <details className="border-t border-border px-4 py-3"><summary className="cursor-pointer text-xs text-muted-foreground">Supporting evidence · {used.size}</summary><ul className="mt-3 space-y-2">{allEvidence.filter((e) => used.has(e.ref)).map((e) => <li key={e.ref} className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 text-sm leading-relaxed">{e.text}</li>)}</ul><p className="mt-3 break-words text-xs text-muted-foreground">{proposal.model}</p></details>
-    {pending && <div className="border-t border-border p-4">{discussing && <p className="mb-3 text-sm text-muted-foreground">A discussion of this review is open. Finish it to receive a revised proposal.</p>}{stale && <ProposalRecovery proposalId={proposal.id} revision={dossier.task.revision} parts={selection.picked} all={selection.all} busy={busy} action={action} />}<div className="flex flex-wrap justify-end gap-2"><Button data-c247-ux-action="proposal-reject" variant="ghost" disabled={busy || !selection.picked.length || (stale && !selection.all)} onClick={() => void decide("reject")}>{selection.all ? "Reject" : `Reject selected parts · ${selection.picked.length}`}</Button><Button data-c247-ux-action="proposal-accept" disabled={busy || stale || discussing || changingStatusDuringWork || !selection.picked.length} onClick={() => void decide("accept")}><Icon name="Check" />{!selection.all ? `Accept selected parts · ${selection.picked.length}` : completing ? "Accept and complete task" : proposal.changes.status?.value === "archived" ? "Accept and archive task" : "Accept changes"}</Button></div></div>}
+    {pending && <div className="border-t border-border p-4">{discussing && <p className="mb-3 text-sm text-muted-foreground">A discussion of this review is open. Finish it to receive a revised proposal.</p>}{stale && <ProposalRecovery proposalId={proposal.id} revision={dossier.task.revision} parts={selection.picked} all={selection.all} busy={busy} action={action} />}<div className="flex flex-wrap justify-end gap-2"><Button data-c247-ux-action="proposal-reject" variant="ghost" disabled={busy || !selection.picked.length || (stale && !selection.all)} onClick={() => void decide("reject")}>{selection.all ? "Reject" : `Reject selected parts · ${selection.picked.length}`}</Button><Button data-c247-ux-action="proposal-accept" disabled={busy || stale || discussing || changingStatusDuringWork || Boolean(time?.error) || !selection.picked.length} onClick={() => void decide("accept")}><Icon name="Check" />{!selection.all ? `Accept selected parts · ${selection.picked.length}` : completing ? "Accept and complete task" : proposal.changes.status?.value === "archived" ? "Accept and archive task" : "Accept changes"}</Button></div></div>}
     {proposal.receipt && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3"><span className="text-xs text-muted-foreground">Accepted {date(proposal.receipt.createdAt)} · revision {proposal.receipt.afterRevision}</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => void action(() => rpc.call("revert", { proposalId: proposal.id }))}>{completing ? "Propose undoing completion and changes" : update ? "Propose undoing dossier fields" : "Propose undo"}</Button>{update && <p className="w-full text-xs text-muted-foreground">Undo preserves historical conversation records, knowledge and accepted reported time. Correct time in the day plan.</p>}</div>}
   </article>;
 }
@@ -930,6 +939,7 @@ function ProposalInboxPage() {
   const [selectionOverrides, setSelectionOverrides] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState(new Set<string>());
   const [partSelections, setPartSelections] = useState<Record<string, string[] | undefined>>({});
+  const [minutesDrafts, setMinutesDrafts] = useState<Record<string, string>>({});
   const [priorities, setPriorities] = useState<Record<string, InitialPriority | undefined>>({});
   const [busy, setBusy] = useState(false), locked = useRef(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -947,6 +957,9 @@ function ProposalInboxPage() {
   // New proposals start selected; explicit choices survive refreshes and filters.
   // Conflicting alternatives still need a deliberate choice of one proposal.
   const picked = ready.filter(item => selectionOverrides[reviewKey(item)] ?? unambiguous(item));
+  const itemTime = (item: ReviewItem) => item.kind === "proposal"
+    ? reviewTime(item.dossier.sessionUpdates[0], minutesDrafts[reviewKey(item)], partSelections[reviewKey(item)]) : undefined;
+  const invalidMinutes = picked.some(item => itemTime(item)?.error);
   const selected = new Set(picked.map(reviewKey));
   const allSelected = eligible.length > 0 && eligible.every(item => selected.has(reviewKey(item)));
   useEffect(() => {
@@ -974,10 +987,15 @@ function ProposalInboxPage() {
     });
   }
   function acceptSelected() {
-    if (!picked.length) return;
+    if (!picked.length || invalidMinutes) return;
     const snapshot = picked;
     void action(async () => {
-      const result = await rpc.call("acceptInbox", { items: snapshot.map(item => ({ ...reviewSelection(item), ...(priorities[reviewKey(item)] && reviewGroup(item) === "new" ? { initialPriority: priorities[reviewKey(item)] } : {}), ...(partSelections[reviewKey(item)] ? { parts: partSelections[reviewKey(item)] } : {}) })) });
+      const result = await rpc.call("acceptInbox", { items: snapshot.map(item => {
+        const key = reviewKey(item);
+        return { ...reviewSelection(item), ...itemTime(item)?.change,
+          ...(priorities[key] && reviewGroup(item) === "new" ? { initialPriority: priorities[key] } : {}),
+          ...(partSelections[key] ? { parts: partSelections[key] } : {}) };
+      }) });
       const failed = new Set(result.failed.map(item => `${item.kind}:${item.id}`));
       setSelectionOverrides(previous => ({ ...previous, ...Object.fromEntries(snapshot.map(item => [reviewKey(item), failed.has(reviewKey(item))])) }));
       setNotice(`Accepted: ${result.applied.length}.${result.failed.length ? ` Need attention: ${result.failed.length}.` : ""}`);
@@ -992,7 +1010,7 @@ function ProposalInboxPage() {
       <label className="flex cursor-pointer items-center gap-2 text-sm"><input data-c247-ux-action="proposal-select-all" type="checkbox" aria-label={data?.nextOffset !== null && data?.nextOffset !== undefined || offset ? "Select all on this page" : "Select all"} checked={allSelected} disabled={busy || !eligible.length} onChange={selectAll} />{data?.nextOffset !== null && data?.nextOffset !== undefined || offset ? "Select all on page" : "Select all"}</label>
       <Button data-c247-ux-action="proposal-expand" size="sm" variant="ghost" disabled={!visible.length} onClick={() => setExpanded(previous => visible.every(item => previous.has(reviewKey(item))) ? new Set() : new Set(visible.map(reviewKey)))}>{visible.length > 0 && visible.every(item => expanded.has(reviewKey(item))) ? "Collapse all" : "Expand all"}</Button>
       <span className="mr-auto text-xs text-muted-foreground">Selected: {picked.length}{picked.some(item => reviewGroup(item) === "new") ? ` · new tasks: ${picked.filter(item => reviewGroup(item) === "new").length}` : ""}</span>
-      <Button data-c247-ux-action="proposal-accept" size="sm" disabled={busy || !picked.length} onClick={acceptSelected}><Icon name="Check" />{busy ? "Saving…" : `Accept selected${picked.length ? ` · ${picked.length}` : ""}`}</Button>
+      <Button data-c247-ux-action="proposal-accept" size="sm" disabled={busy || !picked.length || invalidMinutes} onClick={acceptSelected}><Icon name="Check" />{busy ? "Saving…" : `Accept selected${picked.length ? ` · ${picked.length}` : ""}`}</Button>
     </div>
     </>}
     {notice && <p role="status" className="rounded-lg bg-primary/5 p-3 text-sm">{notice}</p>}
@@ -1004,6 +1022,7 @@ function ProposalInboxPage() {
       const draft = item.kind === "source" ? item.candidate : item.proposal;
       const changes = item.kind === "proposal" ? item.dossier.sessionUpdates[0]?.extraction.changes ?? draft.changes : draft.changes;
       const group = reviewGroup(item), open = expanded.has(key);
+      const time = itemTime(item);
       const conflict = Boolean(taskId && picked.some(other => reviewKey(other) !== key && reviewTask(other) === taskId));
       return <section key={key} aria-label={`Proposal: ${title}`} className={cn("overflow-hidden rounded-xl border bg-card", selected.has(key) ? "border-primary/40" : "border-border")}>
         <div className="flex items-start gap-3 p-4"><input data-c247-ux-action="proposal-select" type="checkbox" className="mt-1 size-4 shrink-0" aria-label={`Select: ${title}`} checked={selected.has(key)} disabled={busy || Boolean(item.blockedReason) || conflict || partSelections[key]?.length === 0} onChange={() => toggleSelection(item)} />
@@ -1011,11 +1030,13 @@ function ProposalInboxPage() {
             <button type="button" className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} aria-label={`${open ? "Collapse" : "View"}: ${title}`} onClick={() => setExpanded(previous => { const next = new Set(previous); next.has(key) ? next.delete(key) : next.add(key); return next; })}><h2 className="break-words font-medium leading-snug">{title}</h2><p className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground">{draft.rationale}</p></button>
             {!open && changes.nextStep?.value && <p className="mt-3 line-clamp-3 text-sm leading-relaxed"><span className="text-muted-foreground">Next: </span>{changes.nextStep.value}</p>}
             {!open && changes.status && <p className="mt-2 text-sm">Status: {taskStatusNames[changes.status.value]}</p>}
+            {!open && time?.error && <p className="mt-2 text-sm text-destructive">Check reported time. {time.error}</p>}
+            {!open && time?.change.sessionMinutes !== undefined && <p className="mt-2 text-sm">Edited session time · {formatMinutes(time.minutes)}</p>}
             {group === "new" && <div className="mt-3"><NewTaskPriority priority={priorities[key]} disabled={busy || Boolean(item.blockedReason)} change={value => setPriorities(previous => ({ ...previous, [key]: value }))} /></div>}
             {partSelections[key] && <p className="mt-2 text-xs text-muted-foreground">{partSelections[key]!.length} parts selected. Unchecked parts stay pending.</p>}{item.blockedReason && <p className="mt-3 text-sm text-destructive">{item.blockedReason}</p>}{conflict && <p className="mt-3 text-xs text-muted-foreground">Another proposal is already selected for this task.</p>}
           </div><Button data-c247-ux-action="proposal-expand" size="sm" variant="ghost" aria-label={`${open ? "Collapse changes" : "Show changes"}: ${title}`} onClick={() => setExpanded(previous => { const next = new Set(previous); next.has(key) ? next.delete(key) : next.add(key); return next; })}><Icon name={open ? "ChevronDown" : "ChevronRight"} /></Button>
         </div>
-        {open && <div className="border-t border-border p-3 pt-0 md:p-4 md:pt-0">{item.kind === "source" ? <SyncCandidateCard priorityInHeader initialPriority={priorities[key]} candidate={item.candidate} currentTask={item.currentTask ?? undefined} action={action} busy={busy} partSelection={partSelections[key]} onPartSelection={parts => setPartSelections(previous => ({ ...previous, [key]: parts }))} /> : <><div className="flex justify-end py-2"><Button size="sm" variant="ghost" onClick={() => navigate.toPluginPanel("desk", { subPath: item.dossier.task.id })}>Open task</Button></div><ProposalCard proposal={item.proposal} dossier={item.dossier} action={action} busy={busy} partSelection={partSelections[key]} onPartSelection={parts => setPartSelections(previous => ({ ...previous, [key]: parts }))} /></>}</div>}
+        {open && <div className="border-t border-border p-3 pt-0 md:p-4 md:pt-0">{item.kind === "source" ? <SyncCandidateCard priorityInHeader initialPriority={priorities[key]} candidate={item.candidate} currentTask={item.currentTask ?? undefined} action={action} busy={busy} partSelection={partSelections[key]} onPartSelection={parts => setPartSelections(previous => ({ ...previous, [key]: parts }))} /> : <><div className="flex justify-end py-2"><Button size="sm" variant="ghost" onClick={() => navigate.toPluginPanel("desk", { subPath: item.dossier.task.id })}>Open task</Button></div><ProposalCard minutesDraft={minutesDrafts[key]} onMinutesChange={text => setMinutesDrafts(previous => ({ ...previous, [key]: text }))} proposal={item.proposal} dossier={item.dossier} action={action} busy={busy} partSelection={partSelections[key]} onPartSelection={parts => setPartSelections(previous => ({ ...previous, [key]: parts }))} /></>}</div>}
       </section>;
     })}
     {data && !visible.length && <div className="rounded-xl border border-dashed border-border p-10 text-center"><Icon name={incompleteSources ? "AlertCircle" : "CircleCheck"} className="mx-auto mb-3 size-7 text-muted-foreground" /><h2 className="font-medium">{data.total ? "No proposals in this section" : incompleteSources ? "No proposals are ready" : "Everything reviewed"}</h2><p className="mt-2 text-sm text-muted-foreground">{data.total ? "Choose another proposal type or the next page." : incompleteSources ? "Source checks need attention. New work may not have reached this list." : "New proposals will appear after checking sources or finishing sessions."}</p>{!data.total && <Button data-c247-ux-action="task-next" className="mt-4" onClick={openTaskSwitcher}>Choose next task<Icon name="ChevronRight" /></Button>}</div>}

@@ -94,7 +94,7 @@ export class ProposalInbox {
           const result = item.kind === "source" ? await this.sourceActions.reviewSourceParts(input) : await this.runtime.reviewParts(input);
           taskId = result.taskId!;
         } else {
-          const dossier = item.kind === "source" ? await this.sourceActions.acceptSource(item.id, item.initialPriority) : await this.runtime.accept(item.id, item.revision!);
+          const dossier = item.kind === "source" ? await this.sourceActions.acceptSource(item.id, item.initialPriority) : await this.runtime.accept(item.id, item.revision!, item.sessionMinutes);
           taskId = dossier.task.id;
         }
         applied.push({ kind: item.kind, id: item.id, taskId });

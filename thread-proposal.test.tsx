@@ -24,19 +24,35 @@ async function setup() {
   function page() {
     const slot = renderSlot(app.navPanels[0], { subPath: taskProposalPath(task.id, session.id, session.workerThreadId!) }, { rpc }); mounts.push(slot); return slot;
   }
-  async function finish() {
+  async function finish(minutes?: number) {
     const quote = "The configuration is ready.";
     f.message(session.workerThreadId!, "user", quote);
     await f.idle(session.workerThreadId!, "Verified the configuration.");
     await f.harness.behavior.callRpc("pauseSession", { sessionId: session.id });
     const ref = f.repo.transcript(session.id)!.messages.find(m => m.text === quote)!.ref;
     const extraction: Extraction = { rationale: "Record the completed check", facts: [{ kind: "progress", text: quote, citations: [{ messageRef: ref, quote }] }],
-      changes: { summary: { value: quote, evidenceRefs: ["fact:0"] } }, knowledge: [] };
+      changes: { summary: { value: quote, evidenceRefs: ["fact:0"] } }, knowledge: [],
+      ...(minutes ? { reportedTime: { minutes, reason: "Checked the configuration.", evidenceRefs: ["fact:0"] } } : {}) };
     await f.idle(f.repo.session(session.id).reviewerThreadId!, extraction);
     return f.repo.session(session.id).proposalId!;
   }
   return { f, task, session, header, page, finish, rpc };
 }
+
+it("edits session minutes on the standalone page and shows the decision alongside the original estimate", async () => {
+  const { f, task, finish, page } = await setup();
+  await finish(30);
+  const view = page(), user = userEvent.setup();
+  const input = await view.findByRole("spinbutton", { name: "Minutes to add" });
+  await user.clear(input);
+  await user.type(input, "15");
+  expect(view.getByText(/— → 15m/)).toBeTruthy();
+  await user.click(view.getByRole("button", { name: "Accept changes" }));
+  await user.click(await view.findByText("Accepted changes"));
+  expect(view.getByText("Accepted 15m for this session. Original estimate 30m.")).toBeTruthy();
+  expect(view.queryByRole("spinbutton", { name: "Minutes to add" })).toBeNull();
+  expect(f.repo.detail(task.id).projection.summary).toBe("The configuration is ready.");
+});
 
 it("opens the exact session in a modal and returns focus to the chat without accepting, navigating or running work", async () => {
   const { f, task, session, header, page, finish } = await setup();

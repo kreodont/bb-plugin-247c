@@ -1,4 +1,5 @@
 import type { Repository } from "./repository.js";
+import type { SessionUpdate } from "./contracts.js";
 import { dayItemSchema, type DayItem, type ReportedChange } from "./day-contracts.js";
 
 type EventRow = { at: string; actor: string; action: string; before_json: string | null; after_json: string };
@@ -57,8 +58,11 @@ function sessionReview(repo: Repository, sessionId: string, itemId: string): Ori
     AND json_extract(payload_json,'$.itemId')=? ORDER BY created_at DESC LIMIT 1`).get(sessionId, itemId) as { payload_json: string } | undefined;
   const proposalId = event ? (JSON.parse(event.payload_json) as { proposalId?: string }).proposalId ?? null : null;
   const update = proposalId ? repo.db.prepare("SELECT value_json FROM session_updates WHERE proposal_id=?").get(proposalId) as { value_json: string } | undefined : undefined;
-  const reason = update ? (JSON.parse(update.value_json) as { extraction?: { reportedTime?: { reason?: string } | null } }).extraction?.reportedTime?.reason ?? null : null;
+  const saved = update ? JSON.parse(update.value_json) as SessionUpdate : null;
+  const estimate = saved?.extraction?.reportedTime;
+  const label = saved?.acceptedReportedMinutes !== undefined && estimate
+    ? `Session time edited in review (${estimate.minutes} min proposed, ${saved.acceptedReportedMinutes} min accepted)` : base.label;
   let threadId: string | null = null;
   try { threadId = repo.session(sessionId).workerThreadId; } catch { /* a deleted session keeps its journal entry */ }
-  return { ...base, proposalId, reason, threadId };
+  return { ...base, label, proposalId, reason: estimate?.reason ?? null, threadId };
 }

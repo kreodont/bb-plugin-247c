@@ -695,7 +695,7 @@ ${errors.join("\n").slice(0, 16000)}`);
       const proposal = this.repo.kernel.createProposal({ taskId, baseRevision: dossier.task.revision,
         model: `external-sync:${run.provider}:${run.model}`, output: { rationale: candidate.rationale, confidence: candidate.confidence, changes: draft.changes },
         additionalEvidence: draft.evidence, idempotencyKey: `sync:${candidate.id}` });
-      this.repo.accept(proposal.id, dossier.task.revision, automatic ? "automation:247c" : "human:bb-panel", finishingSessionId);
+      this.repo.accept(proposal.id, dossier.task.revision, { actor: automatic ? "automation:247c" : "human:bb-panel", finishingSessionId });
       // These facts belong to this accepted receipt, without extra revisions.
       const timestamp = now();
       for (const [index, fact] of candidate.facts.entries()) {

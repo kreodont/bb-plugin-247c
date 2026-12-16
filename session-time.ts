@@ -10,7 +10,13 @@ export class SessionTime {
   constructor(readonly repo: Repository, readonly days: DayPlanning) {}
   private actor(sourceSessionId: string) { return `human:session-time:${sourceSessionId}`; }
   private applied(sourceSessionId: string) {
-    return Boolean(this.repo.db.prepare("SELECT 1 FROM day_item_events WHERE actor=? AND action='session_reported' LIMIT 1").get(this.actor(sourceSessionId)));
+    return Boolean(this.repo.db.prepare("SELECT 1 FROM day_item_events WHERE actor=? AND action='session_reported' LIMIT 1").get(this.actor(sourceSessionId))
+      || this.repo.db.prepare("SELECT 1 FROM session_events WHERE session_id=? AND kind='reported-time-zero' LIMIT 1").get(sourceSessionId));
+  }
+  reviewedZeroSources(taskId: string) {
+    const rows = this.repo.db.prepare(`SELECT e.session_id FROM session_events e JOIN sessions s ON s.id=e.session_id
+      WHERE s.task_id=? AND e.kind='reported-time-zero'`).all(taskId) as { session_id: string }[];
+    return new Set(rows.map(row => row.session_id));
   }
   private baseline(taskId: string, date: string) {
     const item = this.days.taskItem(taskId, date);
@@ -115,11 +121,27 @@ export class SessionTime {
       throw new ConflictError("Reported time changed after this estimate. Leave reported time unchecked or discuss the review to prepare a fresh estimate.");
     }
   }
-  apply(update: SessionUpdate, taskId: string, proposalId: string) {
+  apply(update: SessionUpdate, taskId: string, sessionMinutes?: number) {
     const estimate = update.extraction.reportedTime;
-    if (!estimate?.minutes) return;
+    if (!estimate?.minutes) {
+      // Reconciliation can retire a stale estimate while the panel is open.
+      if (sessionMinutes !== undefined && !update.omittedReportedTime) throw new PolicyError("This proposal has no editable time estimate.");
+      return;
+    }
     this.check(update.extraction, update.reportedTimeContext, taskId);
-    this.days.applySessionReport(taskId, update.reportedTimeContext!.date, estimate.minutes,
-      this.actor(update.reportedTimeContext!.sourceSessionId), proposalId, estimate.workSummary);
+    const { date, sourceSessionId } = update.reportedTimeContext!;
+    const minutes = sessionMinutes ?? estimate.minutes;
+    if (minutes !== estimate.minutes) {
+      // Preserve the recorder's text, evidence and estimate next to the human decision.
+      const reviewed = sessionUpdateSchema.parse({ ...update, acceptedReportedMinutes: minutes });
+      this.repo.db.prepare("UPDATE session_updates SET value_json=? WHERE proposal_id=?").run(JSON.stringify(reviewed), update.proposalId);
+    }
+    if (minutes === 0) {
+      // Resolve this source even across review discussions, without creating or locking a day entry.
+      this.repo.sessionEvent(sourceSessionId, "reported-time-zero", "The reviewer accepted zero minutes for this session.",
+        { proposalId: update.proposalId, date, proposedMinutes: estimate.minutes, addedMinutes: 0 });
+      return;
+    }
+    this.days.applySessionReport(taskId, date, minutes, this.actor(sourceSessionId), update.proposalId, estimate.workSummary);
   }
 }

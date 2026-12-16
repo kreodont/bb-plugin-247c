@@ -239,7 +239,7 @@ export default async function plugin(bb: BbPluginApi) {
     refreshProposal: (input) => refreshProposal(repo, input),
     sourceProposalRefreshPreview: ({ proposalId }) => sourceProposalRefreshPreview(sync.store, proposalId),
     refreshSourceProposal: (input) => refreshSourceProposal(sync.store, input),
-    accept: ({ proposalId, revision }) => runtime.accept(proposalId, revision),
+    accept: ({ proposalId, revision, sessionMinutes }) => runtime.accept(proposalId, revision, sessionMinutes),
     reject: async ({ proposalId }) => { const proposal = repo.reject(proposalId); await runtime.archiveFinishedThreads(proposal.taskId); return proposal; },
     revert: ({ proposalId }) => { const proposal = repo.kernel.proposeRevert(proposalId); changed(); return proposal; },
     start: (input) => runtime.start(input),

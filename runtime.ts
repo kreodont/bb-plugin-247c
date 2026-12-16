@@ -788,13 +788,13 @@ export class SessionRuntime {
     await this.archiveFinishedThreads(proposal.taskId);
     return result;
   }
-  async accept(proposalId: string, revision: number) {
+  async accept(proposalId: string, revision: number, sessionMinutes?: number) {
     const proposal = this.repo.kernel.getProposal(proposalId);
     if (proposal.status !== "applied") {
       const session = this.repo.sessions(proposal.taskId).find((s) => s.proposalId === proposalId);
       if (session) await this.assertArtifacts(session);
     }
-    const dossier = this.repo.accept(proposalId, revision);
+    const dossier = this.repo.accept(proposalId, revision, { sessionMinutes });
     await this.archiveFinishedThreads(dossier.task.id);
     return dossier;
   }

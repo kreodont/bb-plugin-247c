@@ -49,7 +49,20 @@ export const proposalSchema = z.object({
   createdAt: z.string(), resolvedAt: z.string().nullable(), idempotencyKey: z.string().nullable(), rationale: z.string(), confidence: z.number(), changes: changesSchema,
 });
 export const partReviewSchema = z.object({ actor: z.string().optional(), accepted: z.array(z.string()), rejected: z.array(z.string()), remaining: z.array(z.string()), acceptedId: idSchema.nullable(), remainingId: idSchema.nullable(), createdAt: z.string() });
-export const partDecisionSchema = z.object({ kind: z.enum(["source", "proposal"]), id: idSchema, revision: revisionSchema.nullable(), decision: z.enum(["accept", "reject"]), parts: z.array(z.string().min(1).max(120)).min(1).max(400), requestId: z.uuid(), initialPriority: initialPrioritySchema.optional() }).strict().refine(v => !v.initialPriority || (v.kind === "source" && v.decision === "accept"), "Initial priority is only available when accepting a new source task.");
+// A reviewed contribution is an addition to this session's saved day baseline.
+const sessionMinutesSchema = dayMinutesSchema.unwrap().int();
+const reviewFields = {
+  kind: z.enum(["source", "proposal"]), id: idSchema, revision: revisionSchema.nullable(),
+  parts: z.array(z.string().min(1).max(120)).min(1).max(400), initialPriority: initialPrioritySchema.optional(),
+  sessionMinutes: sessionMinutesSchema.optional(),
+};
+function acceptsSessionMinutes(input: { kind: string; decision?: string; parts?: string[]; sessionMinutes?: number }) {
+  return input.sessionMinutes === undefined || (input.kind === "proposal" && input.decision !== "reject" && (!input.parts || input.parts.includes("reportedTime")));
+}
+const timeSelectionError = "Edit minutes only when accepting the reported time part of a session proposal.";
+export const partDecisionSchema = z.object({ ...reviewFields, decision: z.enum(["accept", "reject"]), requestId: z.uuid() }).strict()
+  .refine(v => !v.initialPriority || (v.kind === "source" && v.decision === "accept"), "Initial priority is only available when accepting a new source task.")
+  .refine(acceptsSessionMinutes, timeSelectionError);
 export const partDecisionResultSchema = z.object({ taskId: idSchema.nullable(), remainingId: idSchema.nullable() });
 export const proposalViewSchema = proposalSchema.extend({ partReview: partReviewSchema.optional(), evidence: z.array(evidenceSchema), receipt: z.object({ id: z.string(), beforeRevision: z.number(), afterRevision: z.number(), createdAt: z.string() }).nullable() });
 
@@ -80,7 +93,7 @@ export const sessionTimeContextSchema = z.object({
 }).strict();
 export const sessionTimeEstimateSchema = z.object({
   workSummary: z.string().trim().min(1).max(500).nullable().optional(),
-  minutes: z.number().int().nonnegative().max(525600), reason: z.string().trim().min(1).max(2000), evidenceRefs: refs,
+  minutes: sessionMinutesSchema, reason: z.string().trim().min(1).max(2000), evidenceRefs: refs,
 }).strict();
 export const reportedTimeOmissionSchema = z.object({
   reasonCode: z.enum(["user_instruction", "already_reported", "other_date", "insufficient_evidence", "no_unreported_work", "scope_unclear"]),
@@ -221,6 +234,7 @@ export const syncCandidateSchema = syncDraftSchema.extend({
   proposalId: idSchema.nullable(), resultTaskId: idSchema.nullable(),
 });
 export const sessionUpdateSchema = z.object({ proposalId: idSchema, sessionId: idSchema, threadId: idSchema, extraction: extractionSchema, reportedTimeContext: sessionTimeContextSchema.optional(),
+  acceptedReportedMinutes: sessionMinutesSchema.optional(),
   omittedReportedTime: z.object({ estimate: sessionTimeEstimateSchema, reason: z.enum(["reported_changed", "already_reported", "recorded_in_conversation"]), omittedAt: z.string() }).optional(),
   warnings: z.array(z.string()), speakers: z.record(z.string(), z.enum(["user", "assistant", "context"])).default({}), sources: z.record(z.string(), z.object({ threadId: idSchema, messageRef: idSchema })).default({}) });
 export const taskSourceLinkSchema = z.object({ url: z.url().max(4096), label: z.string(), occurredAt: z.string().nullable(), origin: z.boolean() });
@@ -240,7 +254,9 @@ export const reviewItemSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("source"), candidate: syncCandidateSchema, currentTask: taskCardSchema.pick({ revision: true, status: true, activeSession: true }).nullable(), blockedReason: z.string().nullable() }),
   z.object({ kind: z.literal("proposal"), proposal: proposalViewSchema, dossier: reviewDossierSchema, blockedReason: z.string().nullable() }),
 ]);
-export const reviewSelectionSchema = z.object({ kind: z.enum(["source", "proposal"]), id: idSchema, revision: revisionSchema.nullable(), parts: z.array(z.string().min(1).max(120)).min(1).max(400).optional(), initialPriority: initialPrioritySchema.optional() }).strict().refine(v => !v.initialPriority || v.kind === "source", "Initial priority is only available for new source tasks.");
+export const reviewSelectionSchema = z.object({ ...reviewFields, parts: reviewFields.parts.optional() }).strict()
+  .refine(v => !v.initialPriority || v.kind === "source", "Initial priority is only available for new source tasks.")
+  .refine(acceptsSessionMinutes, timeSelectionError);
 
 // BB validates the complete forwarded native-composer request again in spawn.
 // Here we bound its size, discriminate its routing, and reject extra top-level authority.
@@ -358,7 +374,7 @@ export const rpcContract = defineRpcContract({
   refreshProposal: { input: proposalRefreshInputSchema, output: proposalSchema },
   sourceProposalRefreshPreview: { input: z.object({ proposalId: idSchema }).strict(), output: proposalRefreshPreviewSchema },
   refreshSourceProposal: { input: proposalRefreshInputSchema, output: syncCandidateSchema },
-  accept: { input: z.object({ proposalId: idSchema, revision: revisionSchema }).strict(), output: dossierSchema },
+  accept: { input: z.object({ proposalId: idSchema, revision: revisionSchema, sessionMinutes: sessionMinutesSchema.optional() }).strict(), output: dossierSchema },
   reject: { input: z.object({ proposalId: idSchema }).strict(), output: proposalSchema },
   revert: { input: z.object({ proposalId: idSchema }).strict(), output: proposalSchema },
   start: { input: sessionStartSchema, output: sessionSchema },
