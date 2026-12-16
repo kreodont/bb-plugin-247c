@@ -139,7 +139,7 @@ export const sessionSchema = z.object({
   continuedFrom: idSchema.nullable().default(null),
   closedTaskConversation: z.boolean().optional(),
   // Instructions installed in the worker runtime, not proof of a dossier read.
-  workerContext: z.object({ version: z.literal(1), taskRevision: revisionSchema, sourceRevision: revisionSchema, briefVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]).optional() }).optional(),
+  workerContext: z.object({ version: z.literal(1), taskRevision: revisionSchema, sourceRevision: revisionSchema, briefVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]).optional() }).optional(),
   workerDossierRead: z.object({ taskRevision: revisionSchema, sourceRevision: revisionSchema, readAt: z.iso.datetime() }).optional(),
   acceptedPartProposalIds: z.array(idSchema).max(400).optional(),
   discussionProposalId: idSchema.nullable().default(null),

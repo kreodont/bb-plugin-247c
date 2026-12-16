@@ -362,6 +362,17 @@ Include new and deleted files. Exclude unrelated edits, generated output and
 secrets. Explain any omissions. Save each revision separately so earlier
 links keep pointing at the changes under discussion.
 
+Include the commit ID in a pull request report name, for example
+`review-a1b2c3d4.diff`. Run `bb 247c diff-links --json` in the same thread
+to get Markdown links for the report and each file section.
+
+When a 247C worker formats a filename as inline code, BB also makes it
+clickable in the conversation, including earlier replies. The link opens
+the matching section in a saved patch from that worker's thread. A commit
+ID next to the filename helps select the right revision. If several files
+or reports match, choose one from **Choose a diff**. Existing links, code
+blocks, user messages and saved transcripts stay unchanged.
+
 Open a `.diff` or `.patch` link to see file and line counts, select a file and
 review the changes. Wide panels have a filterable list. Narrow panels have a
 file selector. **Wrap** fits long lines. **Raw** opens the patch text itself

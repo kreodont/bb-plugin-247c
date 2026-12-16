@@ -15,11 +15,23 @@ export const fileSchema = z
   .object({ path: z.string().min(1), source: sourceSchema })
   .strict();
 
+const reviewThread = z.string().regex(/^thr_[a-zA-Z0-9_-]+$/).max(128);
+const patchReport = z.object({
+  path: z.string(),
+  relativePath: z.string(),
+  files: z.array(z.object({ path: z.string(), oldPath: z.string().optional(), startLine: z.number().int().positive() })),
+});
+export type PatchReport = z.infer<typeof patchReport>;
+
 export const editorRpcContract = defineRpcContract({
+  editorWorkerPatches: {
+    input: z.object({ threadId: reviewThread }).strict(),
+    output: z.array(patchReport),
+  },
   editorOpenReview: {
     input: z.object({
       path: z.string().min(1).max(16_384),
-      threadId: z.string().regex(/^thr_[a-zA-Z0-9_-]+$/).max(128),
+      threadId: reviewThread,
       line: z.number().int().min(1).max(100_000).nullable(),
     }).strict(),
     output: z.object({ opened: z.boolean() }),
