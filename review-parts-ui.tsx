@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { PartReview } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 
 export function usePartSelection(id: string, parts: string[], disabled: boolean, onChange?: (parts: string[] | undefined) => void, supplied?: string[], note = "Unchecked parts stay pending. Supporting quotes remain available as evidence.") {
   const signature = JSON.stringify([id, parts]);
-  const [selected, setSelected] = useState(() => new Set(parts));
-  useEffect(() => { setSelected(new Set(parts)); }, [signature]);
-  const picked = parts.filter(part => supplied ? supplied.includes(part) : selected.has(part));
+  // Default to all parts on first render. A post-mount reset can overwrite the first click.
+  const [local, setLocal] = useState<{ signature: string; selected: string[] }>();
+  const selected = onChange ? supplied : local?.signature === signature ? local.selected : undefined;
+  const picked = selected ? parts.filter(part => selected.includes(part)) : parts;
   const change = (next: Set<string>) => {
-    setSelected(next);
-    onChange?.(next.size === parts.length ? undefined : parts.filter(part => next.has(part)));
+    const values = parts.filter(part => next.has(part));
+    if (onChange) onChange(values.length === parts.length ? undefined : values);
+    else setLocal({ signature, selected: values });
   };
   return {
     picked, all: picked.length === parts.length,

@@ -219,7 +219,9 @@ export class DayPlanning {
       const dossier = this.repo.kernel.getDossier(item.taskId!);
       const onDay = (at: string) => Number.isFinite(Date.parse(at)) && localDay(new Date(at), this.timeZone) === item.date;
       const facts = dossier.facts.filter(f => onDay(f.occurredAt));
-      const taskSessions = this.repo.sessions(item.taskId!);
+      const reviewedZero = this.repo.sessionTime.reviewedZeroSources(item.taskId!);
+      const taskSessions = this.repo.sessions(item.taskId!).map(s => reviewedZero.has(s.reportedTimeContext?.sourceSessionId ?? s.id)
+        ? { ...s, reportedTimeMode: "zero" as const } : s);
       const sessions = taskSessions.filter(s => onDay(s.finishedAt ?? s.updatedAt));
       const candidate = { ...item, title: dossier.task.title, summary: dossier.projection.summary?.slice(0, 4000) ?? null,
         workContext: {

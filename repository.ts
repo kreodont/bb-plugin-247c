@@ -309,7 +309,7 @@ export class Repository {
       // The original draft and its evidence remain intact in history. Only exact
       // selected subsets receive approvals; the rest get a fresh pending identity.
       const accepted = split.accepted.length ? make(split.accepted, "accepted") : null;
-      if (accepted) this.accept(accepted.id, task.revision, actor);
+      if (accepted) this.accept(accepted.id, task.revision, { actor, sessionMinutes: split.accepted.includes("reportedTime") ? input.sessionMinutes : undefined });
       const remaining = split.remaining.length ? make(split.remaining, "remaining") : null;
       this.kernel.rejectProposal(proposal.id);
       for (const session of this.sessions(task.id)) if (session.proposalId === proposal.id) {
@@ -334,10 +334,19 @@ export class Repository {
     return proposal;
   }
 
-  accept(proposalId: string, revision: number, actor = "human:bb-panel", finishingSessionId?: string) {
+  accept(proposalId: string, revision: number, options: { actor?: string; finishingSessionId?: string; sessionMinutes?: number } = {}) {
+    const { actor = "human:bb-panel", finishingSessionId, sessionMinutes } = options;
+    if (sessionMinutes !== undefined && actor !== "human:bb-panel") throw new PolicyError("Only a reviewer can edit session minutes.");
     this.sessionTime.reconcile(this.kernel.getProposal(proposalId).taskId);
     const proposal = this.kernel.getProposal(proposalId);
-    if (proposal.status === "applied") return this.detail(proposal.taskId);
+    if (proposal.status === "applied") {
+      const dossier = this.detail(proposal.taskId);
+      const saved = dossier.sessionUpdates.find(u => u.proposalId === proposalId);
+      if (sessionMinutes !== undefined && sessionMinutes !== (saved?.acceptedReportedMinutes ?? saved?.extraction.reportedTime?.minutes)) {
+        throw new ConflictError("This proposal was already accepted with a different time. Check the day plan.");
+      }
+      return dossier;
+    }
     if (proposal.status === "rejected" && this.sessionTime.isOmittedOnly(proposalId)) return this.detail(proposal.taskId);
     this.store.transaction(() => {
       this.assertCurrent(proposal.taskId, revision, false);
@@ -346,7 +355,7 @@ export class Repository {
       if (this.active().some((s) => s.discussionProposalId === proposalId)) throw new PolicyError("Finish discussing this review first. Its revised proposal will appear after the session ends.");
       if (proposal.status === "pending") this.kernel.approveProposal(proposalId, actor);
       this.kernel.applyProposal(proposalId);
-      this.applySessionUpdate(proposalId);
+      this.applySessionUpdate(proposalId, sessionMinutes);
       for (const session of this.sessions(proposal.taskId)) if (session.proposalId === proposalId) this.saveSession({ ...session, status: "applied" });
     });
     this.changed();
@@ -384,13 +393,16 @@ export class Repository {
     const value = sessionUpdateSchema.parse({ proposalId, sessionId: session.id, threadId: session.workerThreadId, extraction, ...(session.reportedTimeContext ? { reportedTimeContext: session.reportedTimeContext } : {}), warnings: [...(transcript?.warnings ?? []), ...[reportedTimeReviewWarning(extraction)].filter((warning): warning is string => warning !== null)], speakers, sources });
     this.db.prepare("INSERT INTO session_updates VALUES (?,?,?)").run(proposalId, session.id, JSON.stringify(value));
   }
-  private applySessionUpdate(proposalId: string) {
+  private applySessionUpdate(proposalId: string, sessionMinutes?: number) {
     const row = this.db.prepare("SELECT value_json FROM session_updates WHERE proposal_id=?").get(proposalId) as Row | undefined;
-    if (!row) return;
+    if (!row) {
+      if (sessionMinutes !== undefined) throw new PolicyError("This proposal has no session time to edit.");
+      return;
+    }
     const update = sessionUpdateSchema.parse(JSON.parse(String(row.value_json)));
     const session = this.session(update.sessionId);
     const task = this.kernel.getTask(session.taskId);
-    this.sessionTime.apply(update, task.id, proposalId);
+    this.sessionTime.apply(update, task.id, sessionMinutes);
     const timestamp = now();
     const existing = new Set(this.kernel.getDossier(task.id).facts.map((f) => digest([f.kind, f.text.trim().toLocaleLowerCase()])));
     // These inserts belong to the same approved application and revision as the

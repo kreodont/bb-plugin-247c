@@ -8,7 +8,7 @@ import { validateExtraction } from "./conversation.js";
 
 const hosts: Awaited<ReturnType<typeof fixture>>[] = [];
 afterEach(async () => { for (const f of hosts.splice(0)) await f.harness.lifecycle.dispose(); });
-async function finished(before?: number) {
+async function finished(before?: number, withKnowledge = false) {
   const f = await fixture(); hosts.push(f);
   const task = await f.create("Review a mapping and prepare a tested correction.");
   const days = new DayPlanning(f.repo);
@@ -21,7 +21,8 @@ async function finished(before?: number) {
   const ref = transcript.messages.find(m => m.text === quote)!.ref;
   const extraction: Extraction = { rationale: "Record the checked correction and estimate session work.",
     facts: [{ kind: "progress", text: quote, citations: [{ messageRef: ref, quote }] }],
-    changes: { status: { value: "done", evidenceRefs: ["fact:0"] } }, knowledge: [],
+    changes: { status: { value: "done", evidenceRefs: ["fact:0"] } },
+    knowledge: withKnowledge ? [{ title: "Mapping verification", body: quote, tags: [], evidenceRefs: ["fact:0"] }] : [],
     reportedTime: { minutes: 35, workSummary: "Reviewed the mapping and checked the correction against three examples.", reason: "Mapping review and three checks, including human reading. Estimated, not measured.", evidenceRefs: ["fact:0"] } };
   await f.idle(current.reviewerThreadId!, extraction);
   const reviewed = f.repo.session(session.id);
@@ -30,6 +31,114 @@ async function finished(before?: number) {
 }
 const partInput = (id: string, revision: number, parts: string[], decision: "accept" | "reject" = "accept") => ({
   kind: "proposal" as const, id, revision, parts, decision, requestId: randomUUID(),
+});
+
+it.each([undefined, 0, 50])("accepts zero with knowledge and preserves the exact day entry (%s)", async before => {
+  const { f, task, session, days, date, extraction } = await finished(before, true);
+  const original = days.taskItem(task.id, date);
+  const request = { proposalId: session.proposalId!, revision: task.revision, sessionMinutes: 0 };
+  await f.harness.behavior.callRpc("accept", request);
+  expect(f.repo.kernel.getProposal(request.proposalId).status).toBe("applied");
+  expect(f.repo.kernel.getTask(task.id).status).toBe("done");
+  expect(f.repo.allKnowledge()).toMatchObject([{ title: "Mapping verification" }]);
+  expect(f.repo.pendingTotal()).toBe(0);
+  expect(days.taskItem(task.id, date)).toEqual(original);
+  await f.reload();
+  await f.harness.behavior.callRpc("accept", request);
+  expect(f.repo.detail(task.id).sessionUpdates[0]).toMatchObject({
+    acceptedReportedMinutes: 0, extraction: { reportedTime: extraction.reportedTime },
+  });
+  expect(new DayPlanning(f.repo).taskItem(task.id, date)).toEqual(original);
+  expect(f.repo.sessionTime.capture(f.repo.session(session.id)).alreadyReported).toBe(true);
+  expect(f.repo.db.prepare("SELECT count(*) AS n FROM day_item_events WHERE action='session_reported'").get()).toEqual({ n: 0 });
+  expect(f.repo.allKnowledge()).toHaveLength(1);
+});
+
+it("keeps a zero-minute decision out of daily estimates and later discussions", async () => {
+  const { f, task, session, days, date } = await finished();
+  days.reconcileActual([{ taskId: task.id, date, minutes: 12 }]);
+  const input = { ...partInput(session.proposalId!, task.revision, ["reportedTime"]), sessionMinutes: 0 };
+  const split = f.repo.reviewParts(input);
+  expect(f.repo.reviewParts(input)).toEqual(split);
+  expect(f.repo.detail(task.id).sessionUpdates.find(u => u.proposalId === split.remainingId)?.extraction.reportedTime).toBeNull();
+  const work = days.estimateCandidates().items.find(i => i.taskId === task.id)!.workContext;
+  expect(work.timeExcludedSessions).toContainEqual({ id: session.id, threadId: session.workerThreadId, reportedMinutes: 0 });
+  expect(days.taskItem(task.id, date)).toMatchObject({ actualMinutes: 12, reportedMinutes: null });
+  expect(f.repo.sessionTime.capture({ ...session, id: randomUUID(), continuedFrom: session.id }).alreadyReported).toBe(true);
+  f.repo.accept(split.remainingId!, f.repo.kernel.getTask(task.id).revision);
+  expect(f.repo.pendingTotal()).toBe(0);
+  expect(days.taskItem(task.id, date)).toMatchObject({ actualMinutes: 12, reportedMinutes: null });
+});
+
+it("accepts an edited contribution only once and keeps the original estimate in history", async () => {
+  const { f, task, session, days, date, extraction } = await finished(50);
+  const request = { proposalId: session.proposalId!, revision: task.revision, sessionMinutes: 12 };
+  await f.harness.behavior.callRpc("accept", request);
+  await f.harness.behavior.callRpc("accept", request);
+  expect(() => f.repo.accept(request.proposalId, task.revision, { sessionMinutes: 0 })).toThrow(/different time/);
+  expect(f.repo.detail(task.id).sessionUpdates[0]).toMatchObject({ acceptedReportedMinutes: 12, extraction: { reportedTime: extraction.reportedTime } });
+  const item = days.day(date).items.find(i => i.taskId === task.id)!;
+  expect(item).toMatchObject({ reportedMinutes: 62, plannedMinutes: 120, reportedWorkSummary: extraction.reportedTime!.workSummary });
+  expect(item.reportedChanges.at(-1)).toMatchObject({ from: 50, to: 62, source: "session_review",
+    label: "Session time edited in review (35 min proposed, 12 min accepted)", reason: extraction.reportedTime!.reason });
+});
+
+it("accepts zero on the time-only proposal left by automatic work", async () => {
+  const { f, task, session, days, date } = await finished(50, true);
+  const result = f.repo.reviewParts(partInput(session.proposalId!, task.revision, ["field:status", "fact:0", "knowledge:0"]), "automation:247c");
+  const id = result.remainingId!, revision = f.repo.kernel.getTask(task.id).revision;
+  expect(f.repo.allKnowledge()).toHaveLength(1);
+  const inbox = rpcContract.acceptInbox.output.parse(await f.harness.behavior.callRpc("acceptInbox", {
+    items: [{ kind: "proposal", id, revision, sessionMinutes: 0 }],
+  }));
+  expect(inbox.failed).toEqual([]);
+  expect(f.repo.kernel.getProposal(id).status).toBe("applied");
+  expect(f.repo.session(session.id).status).toBe("applied");
+  expect(f.repo.pendingTotal()).toBe(0);
+  expect(days.taskItem(task.id, date)?.reportedMinutes).toBe(50);
+  expect(f.repo.allKnowledge()).toHaveLength(1);
+});
+
+it("applies a partial inbox edit only to the accepted child and leaves the other parts pending", async () => {
+  const { f, task, session, days, date } = await finished(10, true);
+  const id = session.proposalId!;
+  const result = rpcContract.acceptInbox.output.parse(await f.harness.behavior.callRpc("acceptInbox", {
+    items: [{ kind: "proposal", id, revision: task.revision, parts: ["knowledge:0", "reportedTime"], sessionMinutes: 60 }],
+  }));
+  expect(result.failed).toEqual([]);
+  expect(f.repo.allKnowledge()).toHaveLength(1);
+  expect(f.repo.kernel.getTask(task.id).status).toBe("open");
+  const { acceptedId, remainingId } = f.repo.partReview("proposal", id)!;
+  const updates = f.repo.detail(task.id).sessionUpdates;
+  expect(updates.find(u => u.proposalId === acceptedId)).toMatchObject({ acceptedReportedMinutes: 60, extraction: { reportedTime: { minutes: 35 } } });
+  expect(updates.find(u => u.proposalId === id)?.acceptedReportedMinutes).toBeUndefined();
+  expect(updates.find(u => u.proposalId === remainingId)?.extraction.reportedTime).toBeNull();
+  f.repo.accept(remainingId!, f.repo.kernel.getTask(task.id).revision);
+  expect(days.taskItem(task.id, date)?.reportedMinutes).toBe(70);
+});
+
+it("refuses invalid, unselected, automated and unrelated time edits", async () => {
+  const { f, task, session, days, date } = await finished(50);
+  const id = session.proposalId!, revision = task.revision;
+  const full = { proposalId: id, revision };
+  const part = partInput(id, revision, ["reportedTime"]);
+  for (const sessionMinutes of [-1, 0.5, 525601, null, "", "0", NaN]) {
+    expect(rpcContract.accept.input.safeParse({ ...full, sessionMinutes }).success).toBe(false);
+    expect(rpcContract.reviewParts.input.safeParse({ ...part, sessionMinutes }).success).toBe(false);
+    expect(rpcContract.acceptInbox.input.safeParse({ items: [{ kind: "proposal", id, revision, sessionMinutes }] }).success).toBe(false);
+  }
+  for (const edit of [{ kind: "source" }, { parts: ["fact:0"] }]) {
+    expect(rpcContract.reviewParts.input.safeParse({ ...part, ...edit, sessionMinutes: 0 }).success).toBe(false);
+    expect(rpcContract.acceptInbox.input.safeParse({ items: [{ kind: "proposal", id, revision, ...edit, sessionMinutes: 5 }] }).success).toBe(false);
+  }
+  expect(rpcContract.reviewParts.input.safeParse({ ...part, decision: "reject", sessionMinutes: 0 }).success).toBe(false);
+  expect(() => f.repo.reviewParts({ ...part, sessionMinutes: 10 }, "automation:247c")).toThrow(/reviewer/);
+  expect(() => f.repo.accept(id, revision, { sessionMinutes: 525600 })).toThrow();
+  expect(f.repo.kernel.getProposal(id).status).toBe("pending");
+  expect(days.taskItem(task.id, date)?.reportedMinutes).toBe(50);
+  const split = f.repo.reviewParts(partInput(id, revision, ["reportedTime"], "reject"));
+  expect(() => f.repo.accept(split.remainingId!, revision, { sessionMinutes: 5 })).toThrow(/no editable time/);
+  expect(f.repo.kernel.getTask(task.id)).toEqual(task);
 });
 
 it("adds time only on normal proposal acceptance and preserves planned time", async () => {

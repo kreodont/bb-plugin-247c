@@ -7,7 +7,7 @@ import type { CapturedPluginApp, RenderedSlot } from "@get-bb/plugin-sdk/testing
 import { randomUUID } from "node:crypto";
 import { fixture } from "./test-support.js";
 import { Repository } from "./repository.js";
-import { rpcContract, syncStartSchema, sessionSchema } from "./contracts.js";
+import { rpcContract, syncStartSchema, sessionSchema, taskSchema } from "./contracts.js";
 import { SourceSyncStore } from "./source-sync.js";
 import { DayPlanning } from "./day-planning.js";
 import { sourceData, startSourceSync, submitSourceData } from "./source-sync-test-support.js";
@@ -1309,8 +1309,8 @@ it("uses the installation's work model defaults instead of assuming a corporate 
   expect(composer.getAttribute("data-default-model")).toBe("gpt-5.6-sol");
 });
 
-it.each([false, true])("handles reported time in the inbox after a manual correction: %s", async corrected => {
-  const f = await fixture(); const task = await f.create();
+async function timeProposal(f: Awaited<ReturnType<typeof fixture>>, title: string) {
+  const task = taskSchema.parse(await f.harness.behavior.callRpc("create", { title, description: title, requestId: randomUUID() }));
   const days = new DayPlanning(f.repo);
   days.add({ taskId: task.id, date: days.today(), reportedMinutes: 40, requestId: randomUUID() });
   await f.harness.behavior.callRpc("start", { ...f.startInput(task.id, task.revision), criteria: [] });
@@ -1323,6 +1323,12 @@ it.each([false, true])("handles reported time in the inbox after a manual correc
     rationale: "Save the outcome and estimated session work.", facts: [{ kind: "progress", text: quote, citations: [{ messageRef: ref, quote }] }],
     changes: null, knowledge: [], reportedTime: { minutes: 25, reason: "Review and checking, including human reading.", evidenceRefs: ["fact:0"] },
   });
+  return { task, days, quote, proposalId: f.repo.session(session.id).proposalId! };
+}
+
+it.each([false, true])("handles reported time in the inbox after a manual correction: %s", async corrected => {
+  const f = await fixture();
+  const { task, days, quote } = await timeProposal(f, "Check the sample exports");
   if (corrected) {
     const item = days.taskItem(task.id, days.today())!;
     days.edit({ id: item.id, revision: item.revision, reportedMinutes: 55, requestId: randomUUID() });
@@ -1344,11 +1350,74 @@ it.each([false, true])("handles reported time in the inbox after a manual correc
   expect(within(section).getByText(/40m.*1h 5m/)).toBeTruthy();
   const time = within(section).getByRole("checkbox", { name: "Select part: Reported time" });
   expect((time as HTMLInputElement).checked).toBe(true);
+  const minutes = within(section).getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement;
+  fireEvent.change(minutes, { target: { value: "12" } });
   fireEvent.click(time);
+  expect(minutes.disabled).toBe(true);
   fireEvent.click(slot.getByRole("button", { name: "Accept selected parts · 1" }));
   await waitFor(() => expect(f.repo.kernel.getTask(task.id).revision).toBe(task.revision + 1));
   expect(days.taskItem(task.id, days.today())?.reportedMinutes).toBe(40);
   expect(f.repo.pendingTotal()).toBe(1);
+  const pending = f.repo.detail(task.id).proposals.find(p => p.status === "pending")!;
+  expect(f.repo.detail(task.id).sessionUpdates.find(u => u.proposalId === pending.id)?.extraction.reportedTime?.minutes).toBe(25);
+});
+
+it("edits each inbox estimate independently and accepts zero from a collapsed time-only proposal", async () => {
+  const f = await fixture();
+  const first = await timeProposal(f, "Review the first export");
+  const second = await timeProposal(f, "Review the second export");
+  f.repo.reviewParts({ kind: "proposal", id: first.proposalId, revision: first.task.revision,
+    decision: "accept", parts: ["fact:0"], requestId: randomUUID() }, "automation:247c");
+  const { slot } = await setup("proposals", f);
+  await slot.findByRole("heading", { name: "Proposals · 2" });
+  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  const card = (title: string) => within(slot.getByRole("region", { name: `Proposal: ${title}` }));
+  const a = card(first.task.title), b = card(second.task.title);
+  const input = (row: typeof a) => row.getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement;
+  expect(input(a).value).toBe("25");
+  fireEvent.click(a.getByRole("button", { name: "Set to 0" }));
+  expect(input(a).value).toBe("0");
+  expect(a.getByText(/40m.*40m/)).toBeTruthy();
+  expect(input(b).value).toBe("25");
+  fireEvent.change(input(b), { target: { value: "50" } });
+  expect(b.getByText(/40m.*1h 30m/)).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
+  expect(a.getByText(/Edited session time · 0m/)).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  expect(input(a).value).toBe("0");
+  expect(input(b).value).toBe("50");
+  fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
+  fireEvent.click(slot.getByRole("button", { name: "Accept selected · 2" }));
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(0));
+  expect(first.days.taskItem(first.task.id, first.days.today())?.reportedMinutes).toBe(40);
+  expect(second.days.taskItem(second.task.id, second.days.today())?.reportedMinutes).toBe(90);
+});
+
+it("blocks invalid minutes in both acceptance paths and can reset the estimate", async () => {
+  const f = await fixture();
+  const { task, days } = await timeProposal(f, "Verify exports");
+  const { slot } = await setup("proposals", f);
+  await slot.findByRole("heading", { name: "Proposals · 1" });
+  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  const input = slot.getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement;
+  const accept = slot.getByRole("button", { name: "Accept changes" }) as HTMLButtonElement;
+  const bulk = slot.getByRole("button", { name: "Accept selected · 1" }) as HTMLButtonElement;
+  for (const value of ["", "-1", "1.5", "525561"]) {
+    fireEvent.change(input, { target: { value } });
+    expect(accept.disabled).toBe(true);
+    expect(bulk.disabled).toBe(true);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+  }
+  fireEvent.click(slot.getByRole("button", { name: "Use estimate (25m)" }));
+  expect(input.value).toBe("25");
+  expect(accept.disabled).toBe(false);
+  expect(bulk.disabled).toBe(false);
+  fireEvent.change(input, { target: { value: "0" } });
+  expect(f.repo.pendingTotal()).toBe(1);
+  fireEvent.click(accept);
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(0));
+  expect(days.taskItem(task.id, days.today())?.reportedMinutes).toBe(40);
+  expect(f.repo.detail(task.id).sessionUpdates[0].acceptedReportedMinutes).toBe(0);
 });
 
 it.each(["bulk", "single", "partial"])("sets priority on a collapsed new-task proposal and applies it through %s acceptance", async mode => {

@@ -2,7 +2,9 @@
 
 All parts are selected by default. The normal acceptance button applies the entire proposal. To review only part of it, uncheck the other parts, then choose **Accept selected parts** or **Reject selected parts**. Unchecked parts remain pending. Use the resulting proposal to decide the rest later.
 
-A part is a task field, an individual dossier record, or an individual knowledge note. List fields such as blockers or artifacts are reviewed as one replacement value. Text within a summary or a record is not split into sentences. Supporting quotes remain available independently of whether a record is saved; selecting a field does not silently save its unselected records.
+A part is a task field, an individual dossier record, an individual knowledge note or a session time estimate. List fields such as blockers or artifacts are reviewed as one replacement value. Supporting quotes remain available even when you leave a record unchecked.
+
+To keep selected notes and record no additional time, leave **Reported time** checked, choose **Set to 0** and accept the proposal. To decide on time later, uncheck **Reported time** instead. The pending proposal keeps the original estimate. See [Reported time in session proposals](session-reported-time.md).
 
 For a new task, accepting any parts creates one task with the proposed title and the selected contents. Remaining parts refer to that same task. Rejecting parts alone does not create a task. After a partial decision, later source checks can merge new findings with the pending remainder. Reviewed source records remain excluded from automatic carryover.
 

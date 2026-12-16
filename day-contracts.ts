@@ -7,7 +7,8 @@ export const dayDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(valu
   const d = new Date(`${value}T12:00:00Z`);
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }, "Enter a valid date in YYYY-MM-DD format.");
-export const dayMinutesSchema = z.number().min(0).max(525600).nullable();
+export const MAX_DAY_MINUTES = 525600;
+export const dayMinutesSchema = z.number().min(0).max(MAX_DAY_MINUTES).nullable();
 const id = z.string().min(1).max(300);
 export const calendarEventSchema = z.object({
   key: id, calendarId: id, eventId: id, occurrenceId: z.string().max(300).nullable(),
