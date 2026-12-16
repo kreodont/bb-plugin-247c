@@ -1,3 +1,10 @@
+# 0.5.182
+
+**Command+F** or **Ctrl+F** in a 247C chat now searches the current thread,
+including earlier messages. Pick an excerpt or press **Enter** to jump to
+a matching message. Add **Shift** to the Find shortcut to search all of 247C.
+The shortcut on task pages is unchanged. No database migration is required.
+
 # 0.5.181
 
 Click an inline filename in a 247C worker reply to open its section in a

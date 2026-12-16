@@ -203,15 +203,24 @@ filter) carries its query to the same page. Results distinguish current task
 fields from historical records and conversation text, with highlighted excerpts,
 status filters and links to the task, chat and matching message.
 
-Press **Command+F** on macOS or **Ctrl+F** on Windows/Linux in the 247C interface
-or a 247C chat to open Search. Selected text becomes the query, up to 300
-characters. Without a selection, the previous query is selected for editing.
-Search opened from a chat includes **Return to thread**. The shortcut respects
-pending page edits and leaves other chats, modal dialogs, terminals, browsers
-and file editors with their own Find behavior. Chats belong to this scope when
-created by 247C or located in its configured **Thread project**.
+In a 247C chat, **Command+F** on macOS or **Ctrl+F** on Windows/Linux opens
+**Find in thread**. It searches your messages and assistant replies, including
+older messages outside the visible history. It matches literal text without
+regard to case. Results show one excerpt per matching message, newest first.
+Click a result or use **Enter** and **Shift+Enter** to move between messages.
+**Esc** closes Find. In an embedded conversation, choosing a message opens
+the thread at that message.
 
-Search is local SQLite FTS5; it starts no models and uses no provider tokens.
+Use **Command+Shift+F** or **Ctrl+Shift+F** in a chat for **Search all 247C**.
+On 247C pages outside the chat, **Command+F** or **Ctrl+F** opens that global
+search directly. Selected text becomes the query, up to 300 characters.
+Global search opened from a thread includes **Return to thread**. The
+shortcuts apply to chats created by 247C or in its configured **Thread
+project**. Other chats, modal dialogs, terminals, browsers and file editors
+keep their own Find behavior.
+
+Global search uses a local SQLite FTS5 index. Both searches run without
+starting a model or using provider tokens.
 Words are combined with AND, ordinary words support prefixes, quoted phrases
 preserve word order, and identifiers such as `BK-812` remain exact. This is a
 word search, not semantic search or language-specific stemming.
