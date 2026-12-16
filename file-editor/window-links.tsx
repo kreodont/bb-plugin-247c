@@ -64,7 +64,7 @@ export function PatchWindowLinks() {
 
 export function PatchChat({ threadId, children }: { threadId: string; children: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
-  return <div ref={container} data-c247-patch-chat="" className="h-[min(70vh,760px)] min-h-96">
+  return <div ref={container} data-c247-patch-chat="" data-c247-thread-id={threadId} tabIndex={-1} className="h-[min(70vh,760px)] min-h-96">
     {children}
     <WorkerLinks key={threadId} threadId={threadId} paneId={null} container={container} />
   </div>;
