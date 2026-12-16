@@ -1,3 +1,11 @@
+# 0.5.180
+
+Choose **Full file** in the standalone comparison window or the BB panel
+to read the entire file before or after a change. **⌘F** in the Mac window
+searches the selected version, including unchanged lines. Workers now save
+full context alongside a patch when safe. Existing links still open their
+original diffs. No database migration is required.
+
 # 0.5.179
 
 Use **⌘F** to search the current file in the standalone Mac comparison

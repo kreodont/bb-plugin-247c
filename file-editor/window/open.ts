@@ -3,6 +3,7 @@ import { dirname, basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { storagePatch, type WindowLink } from "../lib/window-link.js";
 import { parsePatch, patchPreview } from "../lib/patch.js";
+import { attachFullFiles } from "../full-files.js";
 import { monacoAssetDirectory } from "../lib/monaco-assets.js";
 import { ReviewWindow, launchReview } from "./launcher.js";
 
@@ -57,12 +58,14 @@ export function createReviewOpener(
       if (!child || child.startsWith("../") || child === ".." || resolve(rootPath, child) !== path) return fallback;
       const file = await bb.sdk.files.read({ hostId: storage.hostId, rootPath, path });
       if (request !== latest) return { opened: true };
-      if (file.contentEncoding !== "utf8" || file.sizeBytes > 8 * 1024 * 1024) return fallback;
+      if (file.contentEncoding !== "utf8" || file.sizeBytes > 8 * 1024 * 1024 || file.content.includes("\0")) return fallback;
       const review = parsePatch(file.content, path);
       if ("error" in review || !review.files.length) return fallback;
       const target = line ?? review.files[0].startLine;
       const preview = patchPreview(review, { startLineNumber: target, endLineNumber: target });
       if (!preview) return fallback;
+      await attachFullFiles(review, () => bb.sdk.files.read({ hostId: storage.hostId, rootPath, path: path + ".full" }));
+      if (request !== latest) return { opened: true };
       return { opened: await windows.show({ path, preview }) };
     } catch {
       // BB's original file handler owns error reporting and raw-line links.

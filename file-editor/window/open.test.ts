@@ -30,13 +30,16 @@ function setup(platform: NodeJS.Platform = "darwin") {
   return { storage, read, preferences, window, open, harness };
 }
 
-it("reads only the linked artifact, selects the requested section and disposes the window", async () => {
+it("reads only the report and its fixed companion, selects the requested section and disposes the window", async () => {
   const { open, storage, read, window, harness } = setup();
+  read.mockReturnValueOnce(file).mockImplementationOnce(() => { throw new Error("Missing companion"); });
   expect(await open(request)).toEqual({ opened: true });
   expect(storage).toHaveBeenCalledWith({ threadId });
-  expect(read).toHaveBeenCalledExactlyOnceWith({ hostId, rootPath: root, path: request.path });
+  expect(read.mock.calls).toEqual([request.path, request.path + ".full"].map(path => [{ hostId, rootPath: root, path }]));
   expect(window.show).toHaveBeenCalledWith(expect.objectContaining({
-    path: request.path, preview: expect.objectContaining({ index: 1 }),
+    path: request.path, preview: expect.objectContaining({ index: 1, review: expect.objectContaining({
+      files: [expect.not.objectContaining({ versions: expect.anything() }), expect.objectContaining({ versions: { after: "example\n" } })],
+    }) }),
   }));
   expect(await open({ ...request, line: null })).toEqual({ opened: true });
   expect(window.show.mock.calls.at(-1)?.[0].preview.index).toBe(0);
@@ -97,4 +100,23 @@ it("does not let a late read replace the most recent file selection", async () =
   await pending;
   expect(window.show).toHaveBeenCalledOnce();
   expect(window.show.mock.calls[0][0].preview.index).toBe(0);
+});
+
+it("ignores a late companion when another file link has opened in the meantime", async () => {
+  const { open, read, window } = setup();
+  let complete!: (result: typeof file) => void;
+  const slow = new Promise<typeof file>(resolve => { complete = resolve; });
+  const context = { ...file, content: "--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n-old\n+new\n tail\n" };
+  read.mockReturnValueOnce(file).mockReturnValueOnce(slow).mockReturnValueOnce(file).mockReturnValueOnce(context);
+  const previous = open(request);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(await open({ ...request, line: 1 })).toEqual({ opened: true });
+  complete(file);
+  await previous;
+  expect(window.show).toHaveBeenCalledOnce();
+  const { preview } = window.show.mock.calls[0][0];
+  expect(preview.index).toBe(0);
+  expect(preview.review).toMatchObject({ files: [
+    { versions: { before: "old\ntail\n", after: "new\ntail\n" } }, { versions: { after: "example\n" } },
+  ] });
 });

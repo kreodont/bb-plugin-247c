@@ -1,5 +1,7 @@
 export type ChangeKind = "Added" | "Deleted" | "Renamed" | "Copied" | "Modified";
 
+export type FileVersions = { before?: string; after?: string };
+
 export type PatchFile = {
   path: string;
   oldPath?: string;
@@ -10,6 +12,7 @@ export type PatchFile = {
   patch: string;
   startLine: number;
   tooLarge: boolean;
+  versions?: FileVersions;
 };
 
 export type PatchReview = { files: PatchFile[]; additions: number; deletions: number } | { error: string };

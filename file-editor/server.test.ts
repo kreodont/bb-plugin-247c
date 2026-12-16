@@ -61,6 +61,28 @@ async function setup() {
 }
 
 describe("thread storage host routing", () => {
+  it("reads full text from the same authorized report and fixed sibling only when the section still matches", async () => {
+    const { harness, read, write } = await setup();
+    const header = "--- a/../../elsewhere.ts\n+++ b/../../elsewhere.ts\n";
+    const section = header + "@@ -2 +2 @@\n-old\n+new\n";
+    const whole = header + "@@ -1,3 +1,3 @@\n start\n-old\n+new\n end\n";
+    const data = (content: string) => ({ content, contentEncoding: "utf8", sizeBytes: content.length, sha256: "version" });
+    const input = { source, path: "out/changes.diff", line: 1, section };
+    read.mockReturnValue(data(section)).mockReturnValueOnce(data(section)).mockReturnValueOnce(data(whole));
+    expect(await harness.callRpc("editorFullFile", input)).toEqual({ before: "start\nold\nend\n", after: "start\nnew\nend\n" });
+    const path = storageRootPath + "/" + input.path;
+    expect(read.mock.calls).toEqual([path, path + ".full"].map(path => [{ hostId, rootPath: storageRootPath, path }]));
+    read.mockClear();
+    expect(await harness.callRpc("editorFullFile", { ...input, path: "notes.txt" })).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    await expect(harness.callRpc("editorFullFile", { ...input, path: "../other.patch" })).rejects.toThrow("inside");
+    for (const invalid of [{ line: 2 }, { section: section.replace("+new", "+unsaved") }]) {
+      expect(await harness.callRpc("editorFullFile", { ...input, ...invalid })).toBeNull();
+    }
+    expect(read.mock.calls).toEqual(Array(2).fill([{ hostId, rootPath: storageRootPath, path }]));
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("preserves Windows paths when the server runs on another operating system", async () => {
     const { harness, storageLocation, read } = await setup();
     storageLocation.mockReturnValue({ hostId, storageRootPath: "C:\\Storage\\thread" });

@@ -7,6 +7,8 @@ import type { z } from "zod";
 import { editorRpcContract, sourceSchema } from "./contracts.js";
 import { editorHostContract } from "./host-contract.js";
 import { createReviewOpener } from "./window/open.js";
+import { isPatchPath, parsePatch } from "./lib/patch.js";
+import { attachFullFiles } from "./full-files.js";
 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 
@@ -116,21 +118,41 @@ export function createFileEditorHandlers(bb: BbPluginApi, openReview = createRev
     return api.relative(root, target) || api.basename(target);
   }
 
+  function requireInside(root: string, target: string) {
+    const api = pathApi(root);
+    const relative = api.relative(root, target);
+    if (!relative || relative === ".." || relative.startsWith(".." + api.sep) || api.isAbsolute(relative)) {
+      throw new Error("Choose a file inside the current workspace or thread storage.");
+    }
+  }
+
   return {
     editorOpenReview: openReview,
     editorAssets: () => assets(),
+
+    async editorFullFile({ path: filePath, source, line, section }) {
+      if (!isPatchPath(filePath)) return null;
+      const target = await resolveTarget(source, filePath);
+      requireInside(target.rootPath, target.path);
+      const saved = await bb.sdk.files.read(target);
+      if (saved.contentEncoding !== "utf8" || saved.sizeBytes > MAX_EDITABLE_BYTES || saved.content.includes("\0")) return null;
+      const review = parsePatch(saved.content, filePath);
+      if ("error" in review) return null;
+      const file = review.files.find(item => item.startLine === line);
+      if (!file || file.patch !== section || file.binary) return null;
+      await attachFullFiles({ ...review, files: [file] },
+        () => bb.sdk.files.read({ ...target, path: target.path + ".full" }));
+      return file.versions ?? null;
+    },
 
     async editorRead({ path: filePath, source, comparisonPath }) {
       const target = await resolveTarget(source, filePath);
       if (comparisonPath !== undefined) {
         const api = pathApi(target.rootPath);
         const original = api.resolve(target.rootPath, comparisonPath);
-        const relative = api.relative(target.rootPath, original);
         if (source.kind === "host") {
           target.rootPath = api.dirname(original);
-        } else if (relative === ".." || relative.startsWith(".." + api.sep) || api.isAbsolute(relative)) {
-          throw new Error("Choose a file inside the current workspace or thread storage.");
-        }
+        } else requireInside(target.rootPath, original);
         target.path = original;
       }
       const file = await bb.sdk.files.read(target);
