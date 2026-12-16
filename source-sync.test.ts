@@ -5,10 +5,81 @@ import { fixture } from "./test-support.js";
 import { syncCandidateSchema, syncRunSchema, syncStartSchema, syncSubmitSchema } from "./contracts.js";
 import { SourceSyncStore, callSource, readSourceCalls, requiredSourceReads, syncRanges, validateSyncReports } from "./source-sync.js";
 import { connectorCall, reportsFor, sourceData, startSourceSync, submitSourceData } from "./source-sync-test-support.js";
+import { SOURCE_PAGE_BYTES } from "./source-collector.js";
 
 const hosts: Awaited<ReturnType<typeof fixture>>[] = [];
 async function setup() { const f = await fixture(); hosts.push(f); return f; }
 afterEach(async () => { for (const f of hosts.splice(0)) await f.harness.lifecycle.dispose(); vi.useRealTimers(); });
+
+it("keeps small status records intact and lets a reader continue beyond the 30-run display window", async () => {
+  const f = await setup(), store = new SourceSyncStore(f.repo);
+  expect(store.statusPage(SOURCE_PAGE_BYTES)).toMatchObject({ runs: [], nextBefore: null });
+  for (let i = 0; i < 31; i++) store.recordStartFailure(randomUUID(), new Error("Offline"));
+  const first = store.statusPage(768 * 1024);
+  expect(first.runs).toEqual(store.state().runs);
+  expect(first.nextBefore).toBe(first.runs[29].id);
+  const last = store.statusPage(768 * 1024, first.nextBefore!);
+  expect(last.nextBefore).toBeNull();
+  expect(last.runs).toHaveLength(1);
+  expect(last.runs[0]).toEqual(store.run(last.runs[0].id));
+});
+
+it("pages large check histories without losing checkpoints, receipt IDs or the cursor when a new check starts", async () => {
+  const f = await setup(), store = new SourceSyncStore(f.repo);
+  const input = syncStartSchema.parse({ requestId: randomUUID(), since: null, request: f.startInput("unused", 0).request });
+  const ids: string[] = [];
+  function addRun() {
+    const id = randomUUID(), run = store.insert({ ...input, requestId: id });
+    const reports = reportsFor([]).map(report => ({
+      ...report, detail: "a".repeat(199) + "😀",
+      callRefs: Array.from({ length: 240 }, (_, n) => `export:${id}:${report.source}:${n}`),
+    }));
+    store.save({ ...run, status: "completed", finishedAt: run.startedAt, reports });
+    ids.unshift(id);
+  }
+  for (let n = 0; n < 34; n++) addRun();
+  f.repo.db.prepare("INSERT INTO source_sync_checkpoints VALUES (?,?)").run("gmail", "2026-09-10T12:00:00Z");
+  const start = [...ids], checkpoints = store.checkpoints();
+  const panel = store.state();
+  expect(panel.runs).toHaveLength(30);
+  expect(Buffer.byteLength(JSON.stringify(panel.runs, null, 2))).toBeGreaterThan(768 * 1024);
+  const cli: string[] = [];
+  let before: string | null = null;
+  do {
+    const result = await f.harness.behavior.runCli(["sync", ...(before ? ["--before", before] : []), "--json"]);
+    expect(result.exitCode).toBe(0);
+    expect(Buffer.byteLength(result.stdout!)).toBeLessThanOrEqual(768 * 1024);
+    const page = JSON.parse(result.stdout!);
+    expect(page.checkpoints).toEqual(checkpoints);
+    expect(page.candidates).toBeUndefined();
+    expect(page.runs.length).toBeGreaterThan(0);
+    expect(page.runs[0].reports[0].callRefs).toHaveLength(240);
+    cli.push(...page.runs.map((r: { id: string }) => r.id));
+    if (!before) { expect(page.runs.length).toBeLessThan(30); addRun(); }
+    before = page.nextBefore;
+    expect(cli.length).toBeLessThanOrEqual(start.length);
+  } while (before);
+  expect(cli).toEqual(start);
+  const agent: string[] = [];
+  do {
+    const response = String(await f.harness.behavior.callAgentTool("c247_sync_status", before ? { before } : {}, { threadId: "status" }));
+    expect(Buffer.byteLength(response)).toBeLessThanOrEqual(SOURCE_PAGE_BYTES);
+    const page = JSON.parse(response);
+    expect(page.checkpoints).toEqual(checkpoints);
+    expect(page.runs[0]).toMatchObject({ summarized: true, status: "completed" });
+    expect(page.runs[0].reports[0].callCount).toBe(240);
+    expect(page.runs[0].reports[0].detail).toBe("a".repeat(199) + "…");
+    agent.push(...page.runs.map((r: { id: string }) => r.id));
+    before = page.nextBefore;
+    expect(agent.length).toBeLessThanOrEqual(ids.length);
+  } while (before);
+  expect(agent).toEqual(ids);
+  expect(store.checkpoints()).toEqual(checkpoints);
+  expect(store.run(start[0])).toEqual(panel.runs[0]);
+  expect(store.statusPage(SOURCE_PAGE_BYTES, ids.at(-1))).toMatchObject({ runs: [], nextBefore: null });
+  expect((await f.harness.behavior.runCli(["sync", "--before", "missing"])).exitCode).toBe(1);
+  expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+});
 
 it("persists a Gmail-only recovery range without moving other source starts or accepting future dates", async () => {
   const f = await setup(), store = new SourceSyncStore(f.repo);
