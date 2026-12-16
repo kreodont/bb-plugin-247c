@@ -57,7 +57,11 @@ The collector follows newly discovered links until the queue is exhausted, subje
 
 ## Missed update checks
 
-A new substantive request on a completed task can produce a proposal to reopen that same task with a new next step. The analyst checks the full conversation for later replies and preserves the accepted completed work. Status and next-step evidence must be newer than the task's last saved change and within the current source interval. Reopening happens only after human acceptance. Old reminders, acknowledgments and missing telemetry do not reopen tasks; archived tasks remain excluded.
+A new substantive request on a completed or archived task can produce a proposal to reopen that same task with a new next step. The analyst checks the full conversation for later replies and preserves the accepted completed work. Status and next-step evidence must be newer than the task's last saved change and within the current source interval. The task stays closed until the proposal is accepted. Old reminders, acknowledgments and missing telemetry do not reopen tasks.
+
+Large checks keep the full fields of open and waiting tasks, tasks with pending proposals and closed tasks matched by source identifiers. Other closed tasks appear in an index with their titles, customers, statuses, revisions, timestamps and source identifiers. The analyst can search every saved dossier and read its task fields as they stood at the start of the check. These lookups do not contact external services.
+
+If the index, full fields or proposals still exceed the initial message budget, the remaining records continue on local pages. The analyst must read those pages and the source export before saving proposals. An interrupted check preserves the unread interval. Use **Check for updates** to retry from the saved checkpoints.
 
 When adopting this rule, incremental analysis revisits available sources linked to completed tasks once. Unrelated unchanged documents retain their baseline; the update does not require a full analysis of every source.
 

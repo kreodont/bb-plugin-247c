@@ -48,7 +48,7 @@ export function retainSourcePayloads(db: Database.Database, days: number, apply 
       // root-thread recovery. Unreferenced full bodies and frozen context expire.
       const retained = bundle && calls.length ? gzipSync(JSON.stringify({ ...bundle, calls, documents: [] })) : null;
       const metadata = JSON.parse(row.request_json);
-      delete metadata.snapshots; delete metadata.pendingCandidates;
+      delete metadata.snapshots; delete metadata.pendingCandidates; delete metadata.snapshotPages;
       const context = gzipSync(JSON.stringify({ snapshots: [], pendingCandidates: [] }));
       result.eligibleRuns++;
       result.bytesBefore += Buffer.byteLength(row.request_json) + (row.context_gzip?.length ?? 0) + Buffer.byteLength(row.export_json ?? "") + (row.value_gzip?.length ?? 0);

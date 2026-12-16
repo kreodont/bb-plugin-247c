@@ -316,7 +316,7 @@ it("gives the analyst the complete unreviewed proposals and explicit merge rules
   const next = (await startSourceSync(f)).run;
   const pending = store.request(next.id).pendingCandidates!;
   const bundle: SourceExport = { version: 1, runId: next.id, startedAt: next.startedAt, finishedAt: next.until, elapsedMs: 1, calls: [], reports: [], documents: [] };
-  const prompt = syncAnalysisInstructions(next, [], pending, bundle);
+  const { prompt } = syncAnalysisInstructions(next, [], pending, bundle);
   expect(prompt).toContain(JSON.stringify(pending));
   expect(prompt).toContain("mergeCandidateIds");
   expect(prompt).toContain("One unchanged pending proposal needs no resubmission");

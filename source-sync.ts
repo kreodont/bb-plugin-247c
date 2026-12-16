@@ -19,6 +19,7 @@ import { validateEvidence } from "./core/validation.js";
 import { acceptedEvidence } from "./conversation.js";
 import { digest, Repository } from "./repository.js";
 import { syncAnalysisInstructions } from "./source-sync-prompt.js";
+import { snapshotDetails, snapshotPage } from "./source-sync-snapshot.js";
 import { collectSources, responseData, sourceExportPage, type SourceExport } from "./source-collector.js";
 import { analysisExport, needsDayAnalysis, planSourceAnalysis, rekeyAnalysisDocuments, sourceAnalysisSchema, type AnalysisWork, type SourceAnalysis } from "./source-analysis.js";
 
@@ -27,7 +28,13 @@ export const SYNC_ACTIVE = new Set<SyncRun["status"]>(["starting", "working"]);
 const ANALYST_STOP_GRACE_MS = 30_000;
 const STOPPED_ANALYST = new Set(["idle", "error", "failed"]);
 type Row = Record<string, unknown>;
-type RunRequest = { input?: SyncStart; externalImport?: { path: string; sha256: string }; snapshots: TaskDossier[]; pendingCandidates?: SyncCandidate[]; jiraProjects?: string[]; submittedFingerprint?: string; submittedFingerprints?: string[]; submittedBatches?: string[]; dataPagesRead?: number[]; dayItemsRead?: string[]; incremental?: boolean; analysis?: SourceAnalysis };
+type RunRequest = {
+  input?: SyncStart; externalImport?: { path: string; sha256: string };
+  snapshots: TaskDossier[]; pendingCandidates?: SyncCandidate[]; jiraProjects?: string[];
+  submittedFingerprint?: string; submittedFingerprints?: string[]; submittedBatches?: string[];
+  snapshotPages?: string[]; snapshotPagesRead?: number[]; dataPagesRead?: number[]; dayItemsRead?: string[];
+  incremental?: boolean; analysis?: SourceAnalysis;
+};
 // A response part is a retained message from one real get_thread response,
 // not another network request. Keep the original tool/arguments and parent ref.
 export type SourceResponsePart = { callRef: string; messageId: string };
@@ -422,8 +429,8 @@ export class SourceSyncStore {
     const plan = this.request(id).analysis;
     return analysisExport(bundle, plan ? sourceAnalysisSchema.parse(plan) : undefined);
   }
-  recordDataPage(id: string, page: number) {
-    this.storage.patchMetadata(id, metadata => ({ ...metadata, dataPagesRead: [...new Set([...((metadata as RunRequest).dataPagesRead ?? []), page])] }));
+  recordDataPage(id: string, page: number, field: "dataPagesRead" | "snapshotPagesRead" = "dataPagesRead") {
+    this.storage.patchMetadata(id, metadata => ({ ...metadata, [field]: [...new Set([...((metadata as RunRequest)[field] ?? []), page])] }));
   }
   forThread(threadId: string): SyncRun | undefined {
     const row = this.repo.db.prepare("SELECT id FROM source_sync_runs WHERE thread_id=?").get(threadId) as Row | undefined;
@@ -856,8 +863,11 @@ export class SourceSyncRuntime {
         this.store.submit(id, { reports: bundle.reports, suggestions: [] }, bundle.calls);
         return;
       }
-      const prompt = DAY_REVIEW_INSTRUCTIONS + "\n\n" + syncAnalysisInstructions(run, context.snapshots, [...(context.pendingCandidates ?? this.store.pendingCandidates()), ...this.store.candidates().filter(c => c.status !== "pending")], selected, config, this.timeZone());
-      if (Buffer.byteLength(prompt) > 768 * 1024) throw new PolicyError("The task snapshot is too large for one analysis.");
+      const previous = [...(context.pendingCandidates ?? this.store.pendingCandidates()), ...this.store.candidates().filter(c => c.status !== "pending")];
+      const packet = syncAnalysisInstructions(run, context.snapshots, previous, selected, config, this.timeZone(), plan);
+      const prompt = DAY_REVIEW_INSTRUCTIONS + "\n\n" + packet.prompt;
+      if (Buffer.byteLength(prompt) > 768 * 1024) throw new PolicyError("Source instructions and reports exceed the launch limit even with a bounded task snapshot.");
+      if (packet.snapshotPages.length) this.store.saveRequest(id, { ...this.store.request(id), snapshotPages: packet.snapshotPages });
       this.store.recordDataPage(id, 0);
       const request = nativeRequest(input.request);
       const thread = await this.bb.sdk.threads.spawn({ ...request, title: this.launchTitle(id), visibility: "visible", input: [...request.input, { type: "text", text: prompt, mentions: [], visibility: "agent-only" }] });
@@ -908,6 +918,15 @@ export class SourceSyncRuntime {
     this.store.recordDataPage(run.id, page);
     return result;
   }
+  snapshot(threadId: string, page: number, taskId?: string, query?: string) {
+    const run = this.caller(threadId);
+    if (!run.collection || run.payloadRetiredAt) throw new PolicyError("This run has no saved analysis snapshot.");
+    const request = this.store.request(run.id);
+    if (taskId || query) return snapshotDetails(run.id, request.snapshots, page, taskId, query);
+    const result = snapshotPage(run.id, request.snapshotPages ?? [], page);
+    if (SYNC_ACTIVE.has(run.status)) this.store.recordDataPage(run.id, page, "snapshotPagesRead");
+    return result;
+  }
   context(threadId: string, page: number, ref?: string, query = "") {
     const run = this.caller(threadId), bundle = this.store.export(run.id);
     if (!bundle) throw new PolicyError("This run has no saved export.");
@@ -928,9 +947,17 @@ export class SourceSyncRuntime {
     const input = syncSubmitSchema.parse(bundle ? { ...payload, reports: bundle.reports } : payload);
     if (run.collection && !bundle) throw new PolicyError("No saved source export.");
     if (bundle) {
-      const pages = sourceExportPage(this.store.analysisExport(run.id, bundle), 0).totalPages, read = new Set(this.store.request(run.id).dataPagesRead ?? []);
-      const missing = Array.from({ length: pages }, (_, n) => n).filter(n => !read.has(n));
-      if (missing.length) throw new PolicyError(`First read the export pages with c247_sync_data: ${missing.join(", ")}.`);
+      const request = this.store.request(run.id);
+      const plan = request.analysis ? sourceAnalysisSchema.parse(request.analysis) : undefined;
+      const pages = sourceExportPage(analysisExport(bundle, plan), 0).totalPages;
+      for (const [label, tool, count, receipts] of [
+        ["export", "c247_sync_data", pages, request.dataPagesRead],
+        ["snapshot", "c247_sync_snapshot", request.snapshotPages?.length ?? 0, request.snapshotPagesRead],
+      ] as const) {
+        const read = new Set(receipts);
+        const missing = Array.from({ length: count }, (_, n) => n).filter(n => !read.has(n));
+        if (missing.length) throw new PolicyError(`First read the ${label} pages with ${tool}: ${missing.slice(0, 100).join(", ")}${missing.length > 100 ? " and the remaining pages" : ""}.`);
+      }
       // The model cannot upgrade a partial export to complete coverage.
     }
     const calls = bundle?.calls ?? await readSourceCalls(this.bb, threadId);

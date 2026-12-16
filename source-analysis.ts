@@ -47,11 +47,15 @@ export function rekeyAnalysisDocuments(plan: SourceAnalysis, bundle: SourceExpor
   return { ...plan, documents };
 }
 
+export function sourceAnchors(text: string): string[] {
+  const links = sourceLinks(text);
+  return [...links.gmail, ...links.jira, ...links.slack.flatMap(link => [link.ts, link.ts.replace(".", "")]), ...pullRequestReferences(text)];
+}
+
 export function planSourceAnalysis(bundle: SourceExport, contextKey: string, work: AnalysisWork, incremental: boolean, baseline?: SourceAnalysis, dossiers: TaskDossier[] = []): SourceAnalysis {
   let reason: SourceAnalysis["reason"] = !incremental ? "manual" : !baseline ? "baseline" : baseline.contextKey !== contextKey ? "context" : "changes";
   const tasks = Object.fromEntries(dossiers.map(dossier => {
-    const text = JSON.stringify(dossier), links = sourceLinks(text);
-    const anchors = [...links.gmail, ...links.jira, ...links.slack.flatMap(link => [link.ts, link.ts.replace(".", "")]), ...pullRequestReferences(text)];
+    const anchors = sourceAnchors(JSON.stringify(dossier));
     return [dossier.task.id, { key: digest(dossier), anchors }];
   }));
   const changedAnchors: string[] = [];
