@@ -95,6 +95,8 @@ it("keeps full analyst restrictions and maximum-length local instructions within
     origin: { pluginId: "247c" }, thread: { id: run.threadId!, title: `247C · updates · ${run.id}` },
   }));
   expect(config.instructions).toContain("Do not call external connectors, shell, web or agents");
+  expect(config.instructions).toContain("c247_sync_snapshot");
+  expect(config.instructions).toContain("c247_sync_data");
   expect(config.instructions).toContain("c247_sync_submit");
   expect(config.instructions).not.toContain(replyVerificationGuide);
   expect(config.instructions).toContain(text);

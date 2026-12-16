@@ -1,3 +1,12 @@
+# 0.5.185
+
+Source checks now handle large task histories. The analyst can search closed
+tasks and read their saved details without loading every summary at launch.
+Large snapshots continue on local pages. The check must read every required
+page before it can save proposals or advance source checkpoints. A retry
+resumes from the last successful check for each source. No database migration
+is required.
+
 # 0.5.184
 
 Edit **Minutes to add** in a session proposal before accepting it. Choose

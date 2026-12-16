@@ -110,7 +110,7 @@ it("rejects a follow-up when a human changes the task after the snapshot", async
 it("supplies the follow-up rule and cutoff in both analyst prompts", async () => {
   const { run, snapshots, calls, input } = await setup();
   const bundle = { version: 1 as const, runId: run.id, startedAt: run.startedAt, finishedAt: run.until, elapsedMs: 1, calls, reports: input.reports, documents: [] };
-  for (const prompt of [syncInstructions(run, snapshots, []), syncAnalysisInstructions(run, snapshots, [], bundle)]) {
+  for (const prompt of [syncInstructions(run, snapshots, []), syncAnalysisInstructions(run, snapshots, [], bundle).prompt]) {
     expect(prompt).toContain("COMPLETED-TASK FOLLOW-UPS");
     expect(prompt).toContain("done or archived task");
     expect(prompt).not.toContain("Archived tasks remain excluded");

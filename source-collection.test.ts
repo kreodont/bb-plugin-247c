@@ -332,6 +332,70 @@ it("starts analysis with the chosen non-corporate model only after the export an
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
 });
 
+it("launches with a large live snapshot and requires independent snapshot and export coverage across reloads", async () => {
+  vi.spyOn(collector, "collectSources").mockImplementation(async run => {
+    const bundle = bundleFor(run, true);
+    bundle.documents[0].content = "Source text ".repeat(2500);
+    return bundle;
+  });
+  const f = await fixture(); hosts.push(f);
+  const update = f.repo.db.prepare("UPDATE task_projections SET summary=? WHERE task_id=?");
+  const tasks = Array.from({ length: 84 }, (_, i) => {
+    const task = f.repo.create({ title: "Work " + i, description: "Active", requestId: randomUUID() });
+    update.run("Original " + i + " " + "界".repeat(3300), task.id);
+    return task;
+  });
+  const input = syncStartSchema.parse({ requestId: randomUUID(), since: null, request: f.startInput("unused", 0).request });
+  const initial = await f.harness.behavior.callRpc("syncStart", input) as SyncRun;
+  let store = new SourceSyncStore(f.repo);
+  await vi.waitFor(() => expect(store.run(initial.id).status).toBe("working"));
+  const run = store.run(initial.id), ctx = { threadId: run.threadId! };
+  const config = await f.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({
+    origin: { pluginId: "247c" }, thread: { id: run.threadId! },
+  }));
+  expect(config.tools.map(t => t.name)).toContain("c247_sync_snapshot");
+  const spawn = f.harness.inspection.sdk.callsTo("threads.spawn")[0][0] as Parameters<typeof f.bb.sdk.threads.spawn>[0];
+  const prompt = JSON.stringify(spawn.input);
+  expect(Buffer.byteLength(prompt)).toBeLessThan(768 * 1024);
+  expect(prompt).toContain("REQUIRED snapshot pages");
+  const request = store.request(run.id), pages = request.snapshotPages!;
+  expect(request.snapshots.length).toBe(tasks.length);
+  expect(pages.length).toBeGreaterThan(10);
+  const row = () => f.repo.db.prepare("SELECT request_json,context_gzip FROM source_sync_runs WHERE id=?").get(run.id) as { request_json: string; context_gzip: Buffer };
+  const frozen = row();
+  expect(JSON.parse(frozen.request_json).snapshotPages).toBeUndefined();
+  const read = async (input: object) => JSON.parse(String(await f.harness.behavior.callAgentTool("c247_sync_snapshot", input, ctx)));
+  const submit = (finalize: boolean) => f.harness.behavior.callAgentTool("c247_sync_submit", { suggestions: [], finalize }, ctx);
+  const checkpoints = store.checkpoints();
+  await expect(f.harness.behavior.callAgentTool("c247_sync_snapshot", {}, { threadId: "another-thread" })).rejects.toThrow(/only/);
+  await expect(read({ page: pages.length })).rejects.toThrow(/not found/);
+  update.run("Changed after collection", tasks[0].id);
+  expect((await read({ taskId: tasks[0].id })).content).toContain("Original 0 ");
+  expect((await read({ query: "Original 2 界" })).content).toContain(tasks[2].id);
+  expect(store.request(run.id).snapshotPagesRead).toBeUndefined();
+  const first = await read({ page: 0 });
+  expect(first).toMatchObject({ runId: run.id, page: 0, totalPages: pages.length, nextPage: 1, content: pages[0] });
+  await expect(submit(true)).rejects.toThrow(/export pages/);
+  await f.harness.behavior.callAgentTool("c247_sync_data", { page: 1 }, ctx);
+  await expect(submit(false)).rejects.toThrow(/snapshot pages/);
+  await f.reload();
+  store = new SourceSyncStore(f.repo);
+  expect(await read({ page: 0 })).toEqual(first);
+  expect(store.request(run.id).snapshotPagesRead).toEqual([0]);
+  for (let page = pages.length - 1; page > 1; page--) expect((await read({ page })).content).toBe(pages[page]);
+  await expect(submit(true)).rejects.toThrow(/c247_sync_snapshot: 1\./);
+  expect(store.run(run.id).status).toBe("working");
+  expect(store.checkpoints()).toEqual(checkpoints);
+  await read({ page: 1 });
+  expect(frozen.context_gzip.equals(row().context_gzip)).toBe(true);
+  const all = prompt + pages.join("");
+  for (const task of tasks) expect(all.split(task.id)).toHaveLength(2);
+  await submit(true);
+  expect(store.run(run.id).status).toBe("completed");
+  expect(store.checkpoints()).toEqual({ gmail: run.until, slack: run.until, jira: run.until });
+  expect(f.repo.kernel.getDossier(tasks[0].id).projection.summary).toBe("Changed after collection");
+});
+
 it("keeps partial script reports authoritative even when the model claims complete coverage", async () => {
   vi.spyOn(collector, "collectSources").mockImplementation(async run => {
     const bundle = bundleFor(run); bundle.reports[1] = { ...bundle.reports[1], status: "partial", paginationComplete: false, detail: "Осталась страница Slack" }; return bundle;

@@ -30,7 +30,7 @@ export function unpackSourceJson<T>(plain: string, compressed: Buffer | null): T
 }
 function splitRequest(request: Request) {
   const metadata = { ...request }, context: Request = {};
-  for (const key of ["snapshots", "pendingCandidates"]) {
+  for (const key of ["snapshots", "pendingCandidates", "snapshotPages"]) {
     if (Object.hasOwn(metadata, key)) { context[key] = metadata[key]; delete metadata[key]; }
   }
   return { metadata: JSON.stringify(metadata), context: JSON.stringify(context) };
