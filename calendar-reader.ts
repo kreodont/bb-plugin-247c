@@ -24,10 +24,10 @@ function safeUrl(raw?: string) { try { const url = new URL(raw ?? ""); return ur
 function isMissingEvent(error: unknown) {
   const message = sourceError(error).trim();
   // The Calendar connector can omit the HTTP status from a missing-event
-  // response. Match its exact message only when rechecking a known event,
+  // response. Match the known messages only when rechecking a saved event,
   // after calendar access and the full date query have already succeeded.
   return /\b(404|410)\b|\bNOT_FOUND\b/i.test(message)
-    || /^The requested resource could not be found or has been deleted\.?$/i.test(message);
+    || /^The requested (?:resource|event) could not be found or has been deleted\.?$/i.test(message);
 }
 export function normalizeCalendarEvent(value: unknown, previous?: CalendarEvent, calendarId = WORK_CALENDAR): CalendarEvent | null {
   const raw = remoteEvent.parse(value);

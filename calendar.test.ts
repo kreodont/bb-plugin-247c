@@ -111,48 +111,58 @@ it("rechecks missing events and excludes converted all-day events while preservi
   expect(days.report({ date: item.date, period: "day" }).totals).toMatchObject({ plannedMinutes: 0, reportedMinutes: 25 });
 });
 
-it("does not infer cancellation or apply a partial batch after a read failure", async () => {
+it.each([
+  "403 permission denied",
+  "The requested calendar could not be found or has been deleted.",
+  "The requested event could not be found or has been deleted. Check your permissions.",
+])("does not infer cancellation or apply a partial batch after a read failure (%s)", async message => {
   const { days } = await setup(); days.mergeCalendar([normalizeCalendarEvent(event("missing"))!]);
   const before = days.calendarItems();
   const c = connection(name => {
     if (name === "list_calendars") return { calendars: [{ id: WORK_CALENDAR }] };
     if (name === "list_events") return { events: [event("new")] };
-    throw new Error("403 permission denied");
+    throw new Error(message);
   });
   const runtime = new CalendarRuntime(days, async () => true, data => readCalendar(data, c.connect));
   await runtime.start("2026-09-10"); await runtime.settled();
-  expect(days.calendarState()).toMatchObject({ status: "error", message: expect.stringContaining("403") });
+  expect(days.calendarState()).toMatchObject({ status: "error", message });
   expect(days.calendarItems()).toEqual(before); expect(c.close).toHaveBeenCalledOnce();
 });
 
-it("recognizes the connector's text-only missing event response without blocking other meetings or changing manual time", async () => {
+const missingEventMessages = [
+  "The requested resource could not be found or has been deleted.",
+  "The requested event could not be found or has been deleted.",
+];
+
+it.each(missingEventMessages)("keeps other meetings and manual time when get_event reports %s", async text => {
   const { days } = await setup();
   days.mergeCalendar([normalizeCalendarEvent(event("removed-auto"))!, normalizeCalendarEvent(event("removed-manual"))!]);
   const manual = days.calendarItems().find(i => i.calendar?.eventId === "removed-manual")!;
-  days.edit({ id: manual.id, revision: manual.revision, reportedMinutes: 25, requestId: randomUUID() });
+  days.edit({ id: manual.id, revision: manual.revision, plannedMinutes: 40, reportedMinutes: 25, requestId: randomUUID() });
+  days.saveCalendarState({ ...days.calendarState(), status: "error", message: text, lastError: text, errorSince: days.now() });
   const close = vi.fn(async () => {});
   const runtime = new CalendarRuntime(days, async () => true, data => readCalendar(data, async () => ({ close, call: async name => {
     if (name === "list_calendars") return { structuredContent: { calendars: [{ id: WORK_CALENDAR }] } };
     if (name === "list_events") return { structuredContent: { events: [event("new")] } };
-    return { isError: true, content: [{ type: "text", text: "The requested resource could not be found or has been deleted." }] };
+    return { isError: true, content: [{ type: "text", text }] };
   } })));
   await runtime.start("2026-09-10"); await runtime.settled();
-  expect(days.calendarState()).toMatchObject({ status: "complete", message: null, events: 1 });
+  expect(days.calendarState()).toMatchObject({ status: "complete", message: null, lastError: null, errorSince: null, events: 1 });
   expect(days.calendarItems().find(i => i.calendar?.eventId === "removed-auto")).toMatchObject({ calendar: { status: "cancelled" }, reportedMinutes: null });
-  expect(days.get(manual.id)).toMatchObject({ calendar: { status: "cancelled" }, reportedMinutes: 25, reportedMode: "manual" });
+  expect(days.get(manual.id)).toMatchObject({ calendar: { status: "cancelled" }, plannedMinutes: 40, plannedMode: "manual", reportedMinutes: 25, reportedMode: "manual" });
   expect(days.calendarItems().find(i => i.calendar?.eventId === "new")?.calendar?.status).toBe("confirmed");
   expect(close).toHaveBeenCalledOnce();
 });
 
-it.each(["list_calendars", "list_events"])("preserves the whole batch when %s returns a missing resource error", async failedTool => {
+it.each(["list_calendars", "list_events"].flatMap(tool => missingEventMessages.map(text => [tool, text])))("preserves the whole batch when %s reports %s", async (failedTool, text) => {
   const { days } = await setup(); days.mergeCalendar([normalizeCalendarEvent(event())!]);
   const before = days.calendarItems();
   const runtime = new CalendarRuntime(days, async () => true, data => readCalendar(data, async () => ({ close: async () => {}, call: async name => {
-    if (name === failedTool) return { isError: true, content: [{ type: "text", text: "The requested resource could not be found or has been deleted." }] };
+    if (name === failedTool) return { isError: true, content: [{ type: "text", text }] };
     return { structuredContent: { calendars: [{ id: WORK_CALENDAR }] } };
   } })));
   await runtime.start("2026-09-10"); await runtime.settled();
-  expect(days.calendarState().status).toBe("error");
+  expect(days.calendarState()).toMatchObject({ status: "error", message: text });
   expect(days.calendarItems()).toEqual(before);
 });
 
