@@ -1,3 +1,11 @@
+# 0.5.187
+
+Calendar sync now recognizes both messages the connector can return when
+a previously saved event is missing. After a successful calendar listing,
+only that meeting is marked as cancelled in 247C. Other meetings continue
+to sync and manual time entries are preserved. A failed calendar listing
+still leaves all saved meetings unchanged. No database migration is required.
+
 # 0.5.186
 
 The source status command and agent tool now page through large check
