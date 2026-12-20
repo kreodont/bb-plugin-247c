@@ -8,8 +8,9 @@ export const automationSessionSchema = z.object({
   pauseUntil: z.string().optional(), appliedAt: z.string().optional(),
 });
 export const automationStateSchema = z.object({
+  monthlyWaitingChecks: z.boolean().default(false),
   enabled: z.boolean(), since: z.string().nullable(), maximumWorkers: z.number(),
   paused: z.array(z.object({ taskId: z.string(), title: z.string(), until: z.string() })),
   sessions: z.array(z.object({ taskId: z.string(), title: z.string(), threadId: z.string().nullable(), sessionId: z.string(), state: z.string(), note: z.string().nullable() })),
-  queued: z.number(), errors: z.array(z.object({ id: z.string(), message: z.string(), retryable: z.boolean(), threadId: z.string().nullable() })),
+  queued: z.number(), errors: z.array(z.object({ id: z.string(), taskId: z.string().optional(), message: z.string(), retryable: z.boolean(), threadId: z.string().nullable() })),
 });

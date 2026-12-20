@@ -28,4 +28,18 @@ Workers answer directly in the chat without a work checkpoint tool. The final an
 
 **Finish without time** replaces the Pause session header button. It finishes and reviews the conversation normally, with an explicit **0 reported minutes** for that session. The recorder is instructed to return zero and the saved review enforces that choice even if the recorder returns an estimate. Zero is shown as the user's decision, without a separate time-approval checkbox. Existing daily totals, manual time, planned time and measured agent runtime are preserved. Nothing is moved to tomorrow. The choice survives retries and linked review discussions; a separate new work session remains independently reportable. Historical paused sessions keep their saved state and can still be continued manually.
 
-The Automatic work page shows queued updates, active sessions, requests for input, paused tasks and failures. Turning the mode off prevents further automatic approvals and launches; it does not interrupt a response already running. Uncertain deliveries are never blindly retried, and conflicting proposals keep their revision checks and remain available for review.
+The Automatic work page shows queued updates, active sessions, requests for input, paused tasks and failures. Turning the mode off prevents further automatic approvals and source-triggered launches; it does not interrupt a response already running. Uncertain deliveries are never blindly retried, and conflicting proposals keep their revision checks and remain available for review.
+
+## Scheduled checks for waiting tasks
+
+Select the clock on a waiting task or **Schedule check** in its dossier. The editor uses the planning time zone. A time that is skipped or repeated during a clock change must be adjusted before saving. A saved check keeps its instant if the planning time zone changes.
+
+To cover long waits, turn on **Check tasks after a month in Waiting**. This option is off by default. It uses the most recent transition into Waiting. Changes to the description, priority and other fields leave that date intact. A task without a recorded start date needs a custom check.
+
+- The default is the first 09:00 after a full calendar month. In shorter months the anniversary falls on the last available day. When you enable the rule, overdue tasks get the next 09:00.
+- Setting a custom date replaces the default. **Cancel check** skips the rest of that waiting period. Leaving Waiting clears both the schedule and any cancellation. A new waiting period gets its own default.
+- Turning off monthly checks removes pending monthly dates. Custom dates remain in effect. Neither type of check requires automatic approvals.
+
+BB can run checks while the panel is closed. If BB is offline, saved dates are picked up when it returns. A due check waits for a worker slot, respects manual pauses and leaves a review or a bounded assignment undisturbed. When the task reopens, the worker gets a read-only request in the existing work conversation or a new chat. A busy chat queues the message. The worker checks sources, explains what is still missing and suggests a next step. The timer supplies no evidence that a dependency has been resolved.
+
+If a chat could not open, select **Check needs attention** on the task and choose **Retry check**. After an interrupted send, 247C checks the queue and conversation for the original message. If delivery is uncertain, inspect the chat before requesting another check.

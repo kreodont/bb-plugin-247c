@@ -1,4 +1,5 @@
 import { SourceThreadArchives } from "./source-thread-archives.js";
+import { WaitingScheduler } from "./waiting-scheduler.js";
 import { AutomaticWork } from "./automatic-work.js";
 import { automaticWorkGuide } from "./automation-prompts.js";
 import { sourceProposalRefreshPreview, refreshSourceProposal } from "./source-proposal-refresh.js";
@@ -118,6 +119,9 @@ export default async function plugin(bb: BbPluginApi) {
   const sourceArchives = new SourceThreadArchives(bb, repo, () => externalAnalysis.importedThreads());
   const automatic = new AutomaticWork(bb, repo, runtime, sync.store, days, () => configuration);
   automatic.control();
+  const waiting = new WaitingScheduler(bb, repo, runtime, chatDefaults, automatic, () => configuration);
+  waiting.enroll();
+  settings.onChange(() => waiting.enroll());
   const inbox = new ProposalInbox(repo, sync.store, runtime, automatic);
   const chatUpdates = new SourceChatUpdates(bb, repo, runtime, chatDefaults, automatic);
   const deliverChatUpdates = () => { void chatUpdates.flush().catch(() => bb.log.warn("Accepted chat updates could not be processed; saved requests will resume automatically.")); };
@@ -130,6 +134,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     automationState: () => automatic.state(),
     automationSet: async ({ enabled }) => { await settings.experimental_set({ automaticProcessing: enabled }); configuration = await settings.get(); return automatic.state(); },
+    monthlyWaitingSet: async ({ enabled }) => { await settings.experimental_set({ monthlyWaitingChecks: enabled }); configuration = await settings.get(); waiting.enroll(); return automatic.state(); },
     automationRetry: ({ id }) => automatic.retry(id),
     pauseSession: ({ sessionId }) => automatic.pause(sessionId),
     backlogState: ({ runId }) => backlog.state(runId),
@@ -235,7 +240,12 @@ export default async function plugin(bb: BbPluginApi) {
     customers: () => repo.customers(),
     setCustomer: (input) => repo.setCustomer(input),
     classify: (input) => repo.classify(input),
-    status: ({ taskId, status, revision }) => runtime.status(taskId, status, revision),
+    status: async ({ taskId, status, revision }) => {
+      const task = await runtime.status(taskId, status, revision);
+      if (status === "waiting" && configuration.monthlyWaitingChecks) waiting.enroll();
+      return task;
+    },
+    updateWaitingSchedule: input => waiting.update(input),
     propose: (input) => repo.propose(input, "human:bb-panel"),
     proposalRefreshPreview: ({ proposalId }) => proposalRefreshPreview(repo, proposalId),
     refreshProposal: (input) => refreshProposal(repo, input),
@@ -519,6 +529,14 @@ export default async function plugin(bb: BbPluginApi) {
     async start(signal) {
       while (!signal.aborted) {
         try { await automatic.tick(); } catch { if (!signal.aborted) bb.log.warn("Automatic task work could not finish its check; saved work is preserved."); }
+        await sleep(5000, signal);
+      }
+    },
+  });
+  bb.background.service("waiting-schedules", {
+    async start(signal) {
+      while (!signal.aborted) {
+        try { await waiting.tick(signal); } catch { if (!signal.aborted) bb.log.warn("Scheduled waiting checks could not run. Saved checks will resume automatically."); }
         await sleep(5000, signal);
       }
     },

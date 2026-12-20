@@ -1,4 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { confirmedChatDelivery } from "./chat-delivery.js";
 import { syncCandidateSchema, type Session, type SyncCandidate } from "./contracts.js";
 import type { Repository } from "./repository.js";
 import type { SessionRuntime } from "./runtime.js";
@@ -29,13 +30,7 @@ export class SourceChatUpdates {
   }
 
   private async confirmed(candidate: SyncCandidate, delivery: Delivery): Promise<"sent" | "queued" | null> {
-    const threadId = delivery.threadId!;
-    const marker = `[247C update ${candidate.id}]`;
-    const queued = await this.bb.sdk.threads.queuedMessages.list({ threadId });
-    if (queued.some(message => message.content.some(part => part.type === "text" && part.text.includes(marker)))) return "queued";
-    const page = await this.bb.sdk.threads.timeline({ threadId, segmentLimit: "100", includeNestedRows: "false", summaryOnly: "false", deferContent: "false" });
-    if (page.rows.some(row => row.kind === "conversation" && row.role === "user" && row.text?.includes(marker))) return "sent";
-    return null;
+    return confirmedChatDelivery(this.bb, delivery.threadId!, `[247C update ${candidate.id}]`);
   }
 
   private async drain() {

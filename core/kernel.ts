@@ -132,7 +132,7 @@ export class Kernel {
     return this.store.db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) !== undefined;
   }
 
-  setTaskStatus(taskId: string, status: TaskRecord["status"], expectedRevision: number): TaskRecord {
+  setTaskStatus(taskId: string, status: TaskRecord["status"], expectedRevision: number, actor: "human" | "waiting-schedule" = "human"): TaskRecord {
     if (!["open", "waiting", "done", "archived"].includes(status)) throw new PolicyError("invalid task status");
     return this.store.transaction(() => {
       const task = this.getTask(taskId);
@@ -140,7 +140,7 @@ export class Kernel {
       if (task.status === status) return task;
       const timestamp = now();
       this.store.db.prepare("UPDATE tasks SET status=?,revision=revision+1,updated_at=? WHERE id=?").run(status, timestamp, taskId);
-      this.event(taskId, "task.status-changed", { before: task.status, after: status, actor: "human" }, timestamp);
+      this.event(taskId, "task.status-changed", { before: task.status, after: status, actor }, timestamp);
       return this.getTask(taskId);
     });
   }

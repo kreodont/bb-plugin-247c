@@ -1,4 +1,6 @@
 import { reportedTimeReviewWarning } from "./reported-time-review.js";
+import { WAITING_SCHEDULE_MIGRATION } from "./waiting-scheduler.js";
+import { waitingScheduleSchema } from "./waiting-schedule.js";
 import { AUTOMATION_SCHEMA } from "./automation-contracts.js";
 import { BACKLOG_SCHEMA } from "./backlog-contracts.js";
 import { SEARCH_MIGRATION, SEARCH_MESSAGE_SEQUENCE_MIGRATION, SEARCH_MISSING_THREADS_MIGRATION } from "./search-schema.js";
@@ -60,6 +62,7 @@ export const EXTRA_SCHEMA = [
   SEARCH_MISSING_THREADS_MIGRATION,
   BACKLOG_SCHEMA,
   AUTOMATION_SCHEMA,
+  WAITING_SCHEDULE_MIGRATION,
 ];
 export const ACTIVE = new Set<Session["status"]>(["starting", "working", "collecting", "review_starting", "reviewing", "repair_starting"]);
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -171,6 +174,18 @@ export class Repository {
     return task;
   }
 
+  // Historical upgrade checks also read dossiers between migration steps.
+  // Cache only a positive result so the same repository sees a later upgrade.
+  private schedulesReady = false;
+  private hasWaitingSchedules() {
+    return this.schedulesReady ||= !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='waiting_schedules'").get();
+  }
+  waitingSchedule(taskId: string) {
+    if (!this.hasWaitingSchedules()) return undefined;
+    const row = this.db.prepare("SELECT value_json FROM waiting_schedules WHERE task_id=?").get(taskId) as { value_json: string } | undefined;
+    return row && waitingScheduleSchema.parse(JSON.parse(row.value_json));
+  }
+
   pendingTotal(): number {
     if (!this.db.inTransaction) this.sessionTime.reconcile();
     return Number((this.db.prepare("SELECT (SELECT count(*) FROM proposals WHERE status IN ('pending','approved')) + (SELECT count(*) FROM source_sync_candidates WHERE status='pending') AS n").get() as Row).n);
@@ -181,6 +196,7 @@ export class Repository {
     const where = history ? "" : "WHERE t.status IN ('open','waiting')";
     const total = Number((this.db.prepare(`SELECT count(*) AS n FROM tasks t ${where}`).get() as Row).n);
     const tasks = (this.db.prepare(`SELECT t.*,p.summary,p.next_step,p.customer,v.seen_revision,
+      ${this.hasWaitingSchedules() ? "(SELECT value_json FROM waiting_schedules WHERE task_id=t.id)" : "NULL"} AS waiting_schedule,
       ((SELECT count(*) FROM proposals x WHERE x.task_id=t.id AND x.status IN ('pending','approved')) +
        (SELECT count(*) FROM source_sync_candidates c WHERE c.task_id=t.id AND c.status='pending')) AS pending_count,
       (SELECT id FROM sessions s WHERE s.task_id=t.id AND s.status IN ('starting','working','collecting','review_starting','reviewing','repair_starting') LIMIT 1) AS active_session,
@@ -188,6 +204,7 @@ export class Repository {
       (SELECT json_extract(s.value_json,'$.createdAt') FROM sessions s WHERE s.task_id=t.id AND s.status IN ('starting','working','collecting','review_starting','reviewing','repair_starting') LIMIT 1) AS active_session_since,
       (SELECT json_extract(s.value_json,'$.workerThreadId') FROM sessions s WHERE s.task_id=t.id AND s.status IN ('starting','working','collecting','review_starting','reviewing','repair_starting') LIMIT 1) AS active_thread
       FROM tasks t JOIN task_projections p ON p.task_id=t.id LEFT JOIN task_views v ON v.task_id=t.id ${where} ORDER BY t.updated_at DESC,t.id LIMIT 500`).all() as Row[]).map((row) => ({
+        ...(row.waiting_schedule ? { waitingSchedule: waitingScheduleSchema.parse(JSON.parse(String(row.waiting_schedule))) } : {}),
         ...this.kernel.getTask(String(row.id)), sourceReferences: taskReferenceTerms(this.kernel.getDossier(String(row.id)), this.kernel.listProposals(String(row.id)).filter(p => p.status === "applied").map(p => p.rationale)), failedReviewId: failures.get(String(row.id)) ?? null, unseen: row.seen_revision == null ? "new" as const : Number(row.seen_revision) < Number(row.revision) ? "updated" as const : null, planning: this.planning(String(row.id)), customer: row.customer == null ? null : String(row.customer), summary: row.summary === null ? null : String(row.summary), nextStep: row.next_step === null ? null : String(row.next_step), pendingCount: Number(row.pending_count), activeSession: row.active_session === null ? null : String(row.active_session), activeSessionBusy: row.active_session === null ? false : Number(row.active_session_busy) === 1, activeSessionSince: row.active_session_since == null ? null : String(row.active_session_since), activeThreadId: row.active_thread == null ? null : String(row.active_thread),
       }));
     return { tasks, total, pendingTotal: this.pendingTotal() };
@@ -225,7 +242,8 @@ export class Repository {
     const acceptedSources = this.db.prepare("SELECT value_json FROM source_sync_candidates WHERE task_id=? AND status='applied' ORDER BY rowid").iterate(taskId) as Iterable<{ value_json: string }>;
     function* sources() { for (const row of acceptedSources) yield syncCandidateSchema.parse(JSON.parse(row.value_json)); }
     const sourceLinks = taskSourceLinks({ ...dossier, proposals }, sources());
-    return { ...dossier, planning: this.planning(taskId), proposals, sessions, events, brief: this.kernel.prepareBrief(taskId).markdown, sessionUpdates, syncUpdates, sourceLinks, ...this.sourceSelection(taskId, sourceLinks) };
+    const waitingSchedule = this.waitingSchedule(taskId);
+    return { ...dossier, ...(waitingSchedule ? { waitingSchedule } : {}), planning: this.planning(taskId), proposals, sessions, events, brief: this.kernel.prepareBrief(taskId).markdown, sessionUpdates, syncUpdates, sourceLinks, ...this.sourceSelection(taskId, sourceLinks) };
   }
 
   sourceSelection(taskId: string, links: TaskSourceLink[]) {

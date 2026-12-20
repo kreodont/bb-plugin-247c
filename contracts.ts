@@ -1,3 +1,4 @@
+import { waitingChangeSchema, waitingScheduleSchema } from "./waiting-schedule.js";
 import { automationSessionSchema, automationStateSchema } from "./automation-contracts.js";
 import { backlogRpcContract } from "./backlog-contracts.js";
 import { searchRpcContract } from "./search-contracts.js";
@@ -40,7 +41,7 @@ export const draftSchema = z.object({ rationale: text, confidence: z.number().mi
 export const taskSchema = z.object({ id: idSchema, title: z.string(), status: statusSchema, revision: revisionSchema, createdAt: z.string(), updatedAt: z.string(), waitingSince: z.string().nullable().optional() });
 export const initialPrioritySchema = z.object({ urgent: z.boolean(), important: z.boolean() }).strict();
 export const planningSchema = z.object({ urgent: axisSchema, important: axisSchema, revision: revisionSchema });
-export const taskCardSchema = taskSchema.extend({ planning: planningSchema, customer: customerSchema.optional(), summary: z.string().nullable(), nextStep: z.string().nullable(), sourceReferences: z.array(z.string()).optional(), pendingCount: z.number(), activeSession: z.string().nullable(), activeSessionBusy: z.boolean().default(false), activeSessionSince: z.string().nullable().default(null), activeThreadId: z.string().nullable().default(null), failedReviewId: z.string().nullable().default(null), unseen: z.enum(["new", "updated"]).nullable().default(null) });
+export const taskCardSchema = taskSchema.extend({ waitingSchedule: waitingScheduleSchema.optional(), planning: planningSchema, customer: customerSchema.optional(), summary: z.string().nullable(), nextStep: z.string().nullable(), sourceReferences: z.array(z.string()).optional(), pendingCount: z.number(), activeSession: z.string().nullable(), activeSessionBusy: z.boolean().default(false), activeSessionSince: z.string().nullable().default(null), activeThreadId: z.string().nullable().default(null), failedReviewId: z.string().nullable().default(null), unseen: z.enum(["new", "updated"]).nullable().default(null) });
 export const factSchema = z.object({ id: idSchema, taskId: idSchema, kind: factKindSchema, text: z.string(), source: z.string(), sourceRef: z.string().nullable(), occurredAt: z.string(), createdAt: z.string() });
 export const projectionSchema = z.object({ taskId: idSchema, customer: customerSchema.optional(), summary: z.string().nullable(), nextStep: z.string().nullable(), openQuestions: z.array(z.string()), blockers: z.array(z.string()), artifacts: z.array(artifactSchema), updatedAt: z.string() });
 export const evidenceSchema = z.object({ ref: z.string(), kind: factKindSchema, text: z.string(), source: z.string(), sourceRef: z.string().nullable() });
@@ -144,6 +145,7 @@ export const fileKnowledgeEntrySchema = z.object({
 export const knowledgeEntrySchema = z.union([conversationKnowledgeEntrySchema, fileKnowledgeEntrySchema]);
 export const sessionStatusSchema = z.enum(["starting", "working", "collecting", "review_starting", "reviewing", "repair_starting", "awaiting_approval", "applied", "rejected", "blocked", "cancelled", "completed"]);
 export const sessionSchema = z.object({
+  waitingCheck: z.boolean().optional(),
   automation: automationSessionSchema.optional(),
   finishMode: z.enum(["resolve", "pause", "source"]).optional(),
   reportedTimeMode: z.literal("zero").optional(),
@@ -240,7 +242,7 @@ export const sessionUpdateSchema = z.object({ proposalId: idSchema, sessionId: i
 export const taskSourceLinkSchema = z.object({ url: z.url().max(4096), label: z.string(), occurredAt: z.string().nullable(), origin: z.boolean() });
 const sourceUrlSchema = z.string().trim().max(4096).refine(value => !!sourceUrl(value), "Use an HTTP or HTTPS source URL without embedded credentials.");
 export const sourceSelectionSchema = z.object({ primarySource: taskSourceLinkSchema.nullable(), sourceRevision: revisionSchema });
-export const dossierSchema = z.object({ task: taskSchema, projection: projectionSchema, facts: z.array(factSchema), planning: planningSchema, proposals: z.array(proposalViewSchema), sessions: z.array(sessionSchema), events: z.array(eventSchema), brief: z.string(), sessionUpdates: z.array(sessionUpdateSchema).default([]), syncUpdates: z.array(syncCandidateSchema).default([]), sourceLinks: z.array(taskSourceLinkSchema).default([]), primarySource: taskSourceLinkSchema.nullable().default(null), sourceRevision: revisionSchema.default(0) });
+export const dossierSchema = z.object({ task: taskSchema, waitingSchedule: waitingScheduleSchema.optional(), projection: projectionSchema, facts: z.array(factSchema), planning: planningSchema, proposals: z.array(proposalViewSchema), sessions: z.array(sessionSchema), events: z.array(eventSchema), brief: z.string(), sessionUpdates: z.array(sessionUpdateSchema).default([]), syncUpdates: z.array(syncCandidateSchema).default([]), sourceLinks: z.array(taskSourceLinkSchema).default([]), primarySource: taskSourceLinkSchema.nullable().default(null), sourceRevision: revisionSchema.default(0) });
 export const reviewDossierSchema = dossierSchema.pick({ task: true, projection: true, planning: true, facts: true, sessionUpdates: true }).extend({
   sessions: z.array(sessionSchema.pick({ id: true, status: true, discussionProposalId: true })),
 });
@@ -329,6 +331,7 @@ export const scriptAnalysisSelectionInputSchema = z.object({
 export const rpcContract = defineRpcContract({
   automationState: { input: z.object({}).strict(), output: automationStateSchema },
   automationSet: { input: z.object({ enabled: z.boolean() }).strict(), output: automationStateSchema },
+  monthlyWaitingSet: { input: z.object({ enabled: z.boolean() }).strict(), output: automationStateSchema },
   automationRetry: { input: z.object({ id: z.string() }).strict(), output: automationStateSchema },
   pauseSession: { input: z.object({ sessionId: idSchema }).strict(), output: sessionSchema },
   ...backlogRpcContract,
@@ -368,6 +371,7 @@ export const rpcContract = defineRpcContract({
   customers: { input: z.object({}).strict(), output: z.array(z.string()) },
   setCustomer: { input: z.object({ taskId: idSchema, revision: revisionSchema, customer: customerSchema, requestId: z.uuid() }).strict(), output: taskSchema },
   classify: { input: z.object({ taskId: idSchema, revision: revisionSchema, urgent: axisSchema, important: axisSchema }).strict(), output: planningSchema },
+  updateWaitingSchedule: { input: z.object({ taskId: idSchema, revision: revisionSchema, expectedId: z.uuid().nullable(), change: waitingChangeSchema, requestId: z.uuid() }).strict(), output: waitingScheduleSchema.nullable() },
   status: { input: z.object({ taskId: idSchema, revision: revisionSchema, status: statusSchema }).strict(), output: taskSchema },
   propose: { input: z.object({ taskId: idSchema, revision: revisionSchema, draft: draftSchema, requestId: z.uuid() }).strict(), output: proposalSchema },
   proposalRefreshPreview: { input: z.object({ proposalId: idSchema }).strict(), output: proposalRefreshPreviewSchema },

@@ -17,7 +17,7 @@ export class AutomaticWork {
   private running: Promise<void> | undefined;
   constructor(readonly bb: BbPluginApi, readonly repo: Repository, readonly runtime: SessionRuntime,
     readonly sources: SourceSyncStore, readonly days: DayPlanning,
-    readonly settings: () => { automaticProcessing: boolean; automaticMaximumWorkers: number }, readonly clock = () => new Date()) {}
+    readonly settings: () => { automaticProcessing: boolean; automaticMaximumWorkers: number; monthlyWaitingChecks?: boolean }, readonly clock = () => new Date()) {}
   private read<T>(key: string): T | undefined {
     const row = this.repo.db.prepare("SELECT value_json FROM automation_state WHERE key=?").get(key) as { value_json: string } | undefined;
     return row ? JSON.parse(row.value_json) : undefined;
@@ -43,14 +43,26 @@ export class AutomaticWork {
     const control = this.control();
     const paused = (this.repo.db.prepare("SELECT key,value_json FROM automation_state WHERE key LIKE 'pause:%'").all() as { key: string; value_json: string }[])
       .map(row => ({ taskId: row.key.slice(6), title: this.repo.kernel.getTask(row.key.slice(6)).title, until: JSON.parse(row.value_json).until as string }));
-    const errors: { id: string; message: string; retryable: boolean; threadId: string | null }[] = (this.repo.db.prepare("SELECT key,value_json FROM automation_state WHERE key LIKE 'error:%'").all() as { key: string; value_json: string }[])
+    const errors: { id: string; message: string; retryable: boolean; threadId: string | null; taskId?: string }[] = (this.repo.db.prepare("SELECT key,value_json FROM automation_state WHERE key LIKE 'error:%'").all() as { key: string; value_json: string }[])
       .map(row => ({ id: row.key.slice(6), message: String(JSON.parse(row.value_json).message), retryable: true, threadId: null }));
     for (const row of this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE status='applied' AND json_extract(value_json,'$.chatDelivery.automatic')=1 AND json_extract(value_json,'$.chatDelivery.state') IN ('failed','uncertain')").all() as { value_json: string }[]) {
       const candidate = JSON.parse(row.value_json) as SyncCandidate, delivery = candidate.chatDelivery!;
       errors.push({ id: `delivery:${candidate.id}`, message: delivery.error ?? "The automatic update could not be delivered.", retryable: delivery.state === "failed", threadId: delivery.threadId });
     }
-    const queued = (this.repo.db.prepare("SELECT count(*) AS n FROM source_sync_candidates WHERE status='applied' AND json_extract(value_json,'$.chatDelivery.automatic')=1 AND json_extract(value_json,'$.chatDelivery.state')='pending'").get() as { n: number }).n;
-    return { ...control, maximumWorkers: this.settings().automaticMaximumWorkers, paused, errors, queued,
+    const checks = this.repo.db.prepare(`SELECT t.id,t.title,json_extract(w.value_json,'$.state') AS state,
+        json_extract(w.value_json,'$.threadId') AS thread_id
+      FROM waiting_schedules w JOIN tasks t ON t.id=w.task_id
+      WHERE json_extract(w.value_json,'$.state') IN ('failed','uncertain','opening')
+         OR (json_extract(w.value_json,'$.state')='scheduled' AND json_extract(w.value_json,'$.dueAt')<=?)`)
+      .all(this.clock().toISOString()) as { id: string; title: string; state: string; thread_id: string | null }[];
+    let waiting = 0;
+    for (const check of checks) {
+      if (check.state === "opening" || check.state === "scheduled") { waiting++; continue; }
+      const reason = check.state === "failed" ? "Scheduled chat could not open" : "Check the chat before repeating this follow-up";
+      errors.push({ id: `waiting:${check.id}`, taskId: check.id, message: `${reason} · ${check.title}`, retryable: false, threadId: check.thread_id });
+    }
+    const queued = waiting + (this.repo.db.prepare("SELECT count(*) AS n FROM source_sync_candidates WHERE status='applied' AND json_extract(value_json,'$.chatDelivery.automatic')=1 AND json_extract(value_json,'$.chatDelivery.state')='pending'").get() as { n: number }).n;
+    return { ...control, monthlyWaitingChecks: !!this.settings().monthlyWaitingChecks, maximumWorkers: this.settings().automaticMaximumWorkers, paused, errors, queued,
       sessions: this.sessions().filter(s => !["cancelled", "rejected"].includes(s.status)).map(s => ({ taskId: s.taskId, title: this.repo.kernel.getTask(s.taskId).title,
         sessionId: s.id, threadId: s.workerThreadId, state: s.status === "blocked" ? "blocked" : ["collecting", "review_starting", "reviewing"].includes(s.status) ? "reviewing" : s.automation!.state, note: s.automation!.note ?? s.error ?? null })) };
   }
@@ -72,13 +84,22 @@ export class AutomaticWork {
     if (session) this.repo.saveSession({ ...session, automation: { state: "working" } });
   }
   allow(candidate: SyncCandidate) {
-    if (!this.control().enabled || !candidate.resultTaskId || this.read(`pause:${candidate.resultTaskId}`)) return false;
+    if (!this.control().enabled || !candidate.resultTaskId) return false;
     const status = this.repo.kernel.getTask(candidate.resultTaskId).status;
     if (status !== "open" && !(status === "waiting" && candidate.actions?.includes("openChat"))) return false;
-    const active = this.repo.active().find(s => s.taskId === candidate.resultTaskId);
-    if (active) return true;
-    const workers = this.sessions().filter(s => ["starting", "working", "collecting", "review_starting", "reviewing"].includes(s.status) && s.automation?.state !== "needs_input" && !(s.status === "working" && s.automation?.state === "ready"));
-    return workers.length < this.settings().automaticMaximumWorkers;
+    return this.hasWorkerSlot(candidate.resultTaskId);
+  }
+  hasWorkerSlot(taskId: string) {
+    if (this.read(`pause:${taskId}`)) return false;
+    const workers = this.repo.active().filter(s => (s.status === "working" && s.waitingCheck) ||
+      (s.automation && !s.automation.appliedAt && s.automation.state !== "needs_input" && !(s.status === "working" && s.automation.state === "ready")));
+    return workers.some(s => s.taskId === taskId) || workers.length < this.settings().automaticMaximumWorkers;
+  }
+  waitingCheckStarted(session: Session) {
+    // A scheduled check may run independently of automatic approvals. In that
+    // case only hold a worker slot, without enrolling a session in auto-review.
+    this.repo.saveSession({ ...session, waitingCheck: true,
+      ...(this.settings().automaticProcessing ? { automation: { state: "working" as const } } : {}) });
   }
   opened(_candidate: SyncCandidate, session: Session) {
     const current = this.repo.session(session.id);
@@ -170,7 +191,25 @@ export class AutomaticWork {
   private manuallyHeld(kind: string, id: string) {
     return Boolean(this.repo.db.prepare("SELECT 1 FROM part_reviews WHERE kind=? AND json_extract(value_json,'$.remainingId')=? AND coalesce(json_extract(value_json,'$.actor'),'human')!='automation:247c' LIMIT 1").get(kind, id));
   }
+  private async releaseWorkerSlots() {
+    for (const session of this.repo.active()) {
+      if ((!session.waitingCheck && session.automation?.state !== "working") || session.status !== "working" ||
+          !session.workerThreadId || this.clock().getTime() - Date.parse(session.updatedAt) < 30000) continue;
+      const threadId = session.workerThreadId;
+      try {
+        const thread = await this.bb.sdk.threads.get({ threadId });
+        if (!["idle", "pending", "error", "failed"].includes(thread.status) || thread.activeBackgroundAgentCount ||
+            (await this.bb.sdk.threads.queuedMessages.list({ threadId })).length) continue;
+        const current = this.repo.session(session.id);
+        if (current.updatedAt !== session.updatedAt || current.status !== "working") continue;
+        const note = thread.status === "idle" ? "The worker has replied. Open the chat to continue or finish the session." : "Check the chat. The worker may not have replied.";
+        this.repo.saveSession({ ...current, waitingCheck: undefined, ...(current.automation?.state === "working"
+          ? { automation: { state: "needs_input" as const, note } } : {}) });
+      } catch { /* The session monitor handles unavailable threads. */ }
+    }
+  }
   private async drain() {
+    await this.releaseWorkerSlots();
     const control = this.control();
     if (!control.enabled) return;
     // A manual review/rejection resolves the automatic error as well.
@@ -194,12 +233,6 @@ export class AutomaticWork {
       if (this.read(`error:${original.id}`)) continue;
       try {
         let session = this.repo.session(original.id);
-        if (session.status === "working" && session.automation?.state === "working" && session.workerThreadId && this.clock().getTime() - Date.parse(session.updatedAt) > 30000) {
-          const threadId = session.workerThreadId;
-          if ((await this.bb.sdk.threads.get({ threadId })).status === "idle" && !(await this.bb.sdk.threads.queuedMessages.list({ threadId })).length) {
-            this.repo.saveSession({ ...session, automation: { state: "needs_input", note: "The worker has replied. Open the chat to continue or finish the session." } }); continue;
-          }
-        }
         if (session.status === "working" && session.automation?.state === "ready" && session.workerThreadId) {
           const threadId = session.workerThreadId, thread = await this.bb.sdk.threads.get({ threadId });
           if (thread.status !== "idle" || (await this.bb.sdk.threads.queuedMessages.list({ threadId })).length || (await this.bb.sdk.threads.interactions.list({ threadId })).length) continue;

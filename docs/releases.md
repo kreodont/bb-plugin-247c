@@ -1,3 +1,15 @@
+# 0.5.188
+
+Waiting tasks can now reopen on a chosen date and time. A worker checks
+the current evidence in the task's work chat and reports what is still
+missing. Use the clock in the list, on a card or in the dossier to set,
+move or cancel a check.
+
+An optional monthly rule in **Automatic work** schedules one check per
+waiting period. Custom dates take priority. Checks share the worker limit
+and catch up after BB restarts. A new table stores schedules separately
+from the dossier. Existing installations opt in to monthly checks.
+
 # 0.5.187
 
 Calendar sync now recognizes both messages the connector can return when

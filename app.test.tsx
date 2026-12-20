@@ -1469,6 +1469,60 @@ it.each(["list", "cards"])("filters waiting tasks in %s without losing their cha
   localStorage.removeItem("247c-task-layout");
 });
 
+it.each(["list", "cards"])("schedules, edits and cancels a waiting check in %s without opening the task or chat", async layout => {
+  localStorage.setItem("247c-task-layout", layout);
+  const f = await fixture({ settings: { timeZone: "Europe/London" } }), task = await f.create();
+  const waiting = f.repo.status(task.id, "waiting", task.revision);
+  const { slot } = await setup(undefined, f);
+  fireEvent.click(await slot.findByRole("button", { name: "Schedule check" }));
+  let dialog = within(await slot.findByRole("dialog"));
+  expect(dialog.getByText(/Planning time zone/).textContent).toContain("Europe/London");
+  fireEvent.change(dialog.getByLabelText("Date"), { target: { value: "2001-01-05" } });
+  expect((dialog.getByRole("button", { name: "Schedule" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(dialog.getByLabelText("Date"), { target: { value: "2099-06-05" } });
+  fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "12:45" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Schedule" }));
+  await slot.findByText(/Check · 5 Jun 2099, 12:45/);
+  expect(f.repo.waitingSchedule(task.id)).toMatchObject({ dueAt: "2099-06-05T11:45:00.000Z" });
+  fireEvent.click(slot.getByRole("button", { name: "Edit scheduled check" }));
+  dialog = within(await slot.findByRole("dialog"));
+  expect((dialog.getByLabelText("Time") as HTMLInputElement).value).toBe("12:45");
+  fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "16:30" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+  await slot.findByText(/Check · 5 Jun 2099, 16:30/);
+  fireEvent.click(slot.getByRole("button", { name: "Edit scheduled check" }));
+  dialog = within(await slot.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel check" }));
+  await slot.findByRole("button", { name: "Schedule check" });
+  expect(f.repo.kernel.getTask(task.id)).toEqual(waiting);
+  expect(slot.inspection.navigateCalls).toEqual([]);
+  expect(f.repo.waitingSchedule(task.id)?.state).toBe("skipped");
+  localStorage.removeItem("247c-task-layout");
+});
+
+it("offers the monthly check in the task header and lets a custom date take precedence", async () => {
+  const f = await fixture(), task = await f.create();
+  f.repo.status(task.id, "waiting", task.revision);
+  const page = await setup("automatic", f);
+  await page.slot.findByText(/updates queued/);
+  fireEvent.click(await page.slot.findByRole("switch", { name: "Check tasks after a month in Waiting", checked: false }));
+  await page.slot.findByRole("switch", { checked: true });
+  expect(f.repo.waitingSchedule(task.id)?.kind).toBe("monthly");
+  page.slot.lifecycle.unmount();
+  const { slot } = await setup(task.id, f);
+  await slot.findByText(/Monthly check ·/);
+  fireEvent.click(slot.getByRole("button", { name: "Edit scheduled check" }));
+  const dialog = within(await slot.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Tomorrow at 09:00" }));
+  expect((dialog.getByLabelText("Time") as HTMLInputElement).value).toBe("09:00");
+  fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(f.repo.waitingSchedule(task.id)?.kind).toBe("custom"));
+  fireEvent.click(slot.getByRole("button", { name: "Resume task" }));
+  await slot.findByRole("button", { name: "Waiting for response" });
+  expect(slot.queryByRole("button", { name: "Edit scheduled check" })).toBeNull();
+  expect(f.repo.waitingSchedule(task.id)).toBeUndefined();
+});
+
 it("switches Open and Waiting in the task header while keeping an active chat", async () => {
   const f = await fixture({ settings: { workProvider: "claude-work", workModel: "claude-opus-5[1m]" } }), task = await f.create();
   await f.harness.behavior.callRpc("openChat", { taskId: task.id, requestId: randomUUID() });
