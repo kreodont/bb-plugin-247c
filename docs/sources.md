@@ -140,9 +140,17 @@ Native Gmail, Slack and Jira reads start as soon as their own connection is
 ready. Each source gets 180 seconds of active reading time, including retries,
 with up to 600 operations and a 32 MiB receipt ceiling. Concurrent reads share
 that source's clock. Connection setup and idle waits for links from other
-sources do not consume it. The existing 45-second setup budget and two-attempt
-limit apply separately to each connector. Shared account authentication and
-catalog discovery still precede those connections. Catalog requests make at most
+sources do not consume it.
+
+Each connector has 45 seconds for up to four setup attempts, including the
+waits between them. Temporary errors during initialization or tool discovery
+trigger a fresh connection after 1, 2 and 4 seconds. Rate limits use longer
+waits of 5, 10 and 20 seconds. A longer `Retry-After` on the failed request
+takes precedence within the same deadline. Cancellation, permanent access
+errors and missing required tools stop retries immediately.
+
+Shared account authentication and catalog discovery precede those connections.
+Catalog requests make at most
 three attempts for temporary network errors, timeouts, HTTP 429 or HTTP 502–504,
 waiting one second before the second attempt and two seconds before the third.
 Each request has a fresh 20-second timeout, and every attempt is recorded in

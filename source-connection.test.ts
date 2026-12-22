@@ -1,5 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterEach, expect, it, vi } from "vitest";
 import { establishSourceConnection } from "./source-connection.js";
+import type { HandshakeAttempt } from "./source-diagnostics.js";
+
+vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
+afterEach(() => { vi.mocked(delay).mockReset(); });
 
 const signal = () => new AbortController().signal;
 const timeout = () => new Error("MCP error -32001: Request timed out");
@@ -23,12 +28,37 @@ it.each(["initialization", "tool discovery"])("recovers %s with a fresh session 
   if (stage === "initialization") expect(first.listTools).not.toHaveBeenCalled();
 });
 
+it.each([
+  { message: "fetch failed", waits: [1000, 2000, 4000] },
+  { message: "HTTP 429", waits: [5000, 10000, 20000] },
+])("recovers from $message on the fourth attempt with increasing waits", async ({ message, waits }) => {
+  const sessions = [session(), session(), session(), session()];
+  const attempts: HandshakeAttempt[] = [];
+  for (const s of sessions.slice(0, 3)) s.connect.mockRejectedValue(new Error(message));
+  const create = () => sessions[attempts.length];
+  const result = await establishSourceConnection(create, ["read"], signal(), { onAttempt: a => attempts.push(a) });
+  expect(result).toBe(sessions[3]);
+  expect(vi.mocked(delay).mock.calls.map(c => c[0])).toEqual(waits);
+  expect(attempts.map(a => [a.attempt, a.outcome])).toEqual([[1, "failed"], [2, "failed"], [3, "failed"], [4, "connected"]]);
+  for (const s of sessions.slice(0, 3)) expect(s.close).toHaveBeenCalledTimes(1);
+  expect(result.close).not.toHaveBeenCalled();
+});
+
+it("respects a longer Retry-After from the failed setup stage", async () => {
+  const first = { ...session(), http: [{ stage: "tool discovery" as const, status: 429, elapsedMs: 1, retryAfterSeconds: 12 }] };
+  first.listTools.mockRejectedValue(new Error("HTTP 429"));
+  const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(session());
+  await establishSourceConnection(create, ["read"], signal());
+  expect(vi.mocked(delay).mock.calls.map(c => c[0])).toEqual([12000]);
+});
+
 it("bounds repeated setup failures and names the stage without claiming any reads", async () => {
   const attempts: ReturnType<typeof session>[] = [];
   const create = () => { const s = session(); s.listTools.mockRejectedValue(timeout()); attempts.push(s); return s; };
-  await expect(establishSourceConnection(create, ["read"], signal(), { retryDelayMs: 0 }))
-    .rejects.toThrow("Source connection failed during tool discovery after 2 attempts: MCP error -32001: Request timed out. No source data was read.");
-  expect(attempts).toHaveLength(2);
+  await expect(establishSourceConnection(create, ["read"], signal()))
+    .rejects.toThrow("Source connection failed during tool discovery after 4 attempts: MCP error -32001: Request timed out. No source data was read.");
+  expect(attempts).toHaveLength(4);
+  expect(delay).toHaveBeenCalledTimes(3);
   for (const s of attempts) expect(s.close).toHaveBeenCalledTimes(1);
 });
 
@@ -66,6 +96,28 @@ it("honors cancellation between attempts", async () => {
   const create = vi.fn(() => s);
   await expect(establishSourceConnection(create, ["read"], parent.signal)).rejects.toThrow("check was stopped");
   expect(create).toHaveBeenCalledTimes(1);
+});
+
+it("cancels the last wait without creating a fourth connection", async () => {
+  const parent = new AbortController();
+  const create = vi.fn(() => {
+    const s = session(); s.connect.mockRejectedValue(new TypeError("fetch failed")); return s;
+  });
+  vi.mocked(delay).mockImplementation(async (ms, _, options) => {
+    if (ms === 4000) parent.abort();
+    options?.signal?.throwIfAborted();
+  });
+  await expect(establishSourceConnection(create, ["read"], parent.signal)).rejects.toThrow("check was stopped");
+  expect(create).toHaveBeenCalledTimes(3);
+});
+
+it("uses the same setup deadline while waiting to retry", async () => {
+  const s = session(); s.connect.mockRejectedValue(new TypeError("fetch failed"));
+  const create = vi.fn(() => s);
+  vi.mocked(delay).mockImplementation((_ms, _, options) => waitForAbort(options!.signal!));
+  await expect(establishSourceConnection(create, ["read"], signal(), { budgetMs: 10 })).rejects.toThrow("setup timed out");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(s.close).toHaveBeenCalledTimes(1);
 });
 
 it("bounds the total setup time, including a hanging tool discovery", async () => {

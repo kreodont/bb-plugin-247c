@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { syncRunSchema } from "./contracts.js";
 import type { ConnectionAttempt } from "./source-diagnostics.js";
 const mock = vi.hoisted(() => ({ jira: Promise.resolve(), jiraFails: true, jiraModern: false, calls: vi.fn(async () => ({})) }));
+vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
 vi.mock("./source-pool-auth.js", () => ({ poolAccessToken: vi.fn(async () => "test-secret") }));
 vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
   StreamableHTTPClientTransport: class { constructor(readonly url: URL, readonly options: { fetch: typeof fetch }) {} },
@@ -45,6 +47,37 @@ it("publishes usable connections while a different handshake is pending and reco
   expect(attempts).toHaveLength(5);
   expect(attempts.at(-1)).toMatchObject({ source: "jira", attempt: 1, outcome: "failed", failure: "access_denied", status: 403, http: [{ status: 200 }] });
   expect(JSON.stringify(attempts)).not.toContain("test-secret");
+});
+
+it("keeps all attempts in check history when all three connectors recover on their fourth try", async () => {
+  mock.jiraFails = false;
+  const config = parseSourceConfig(JSON.stringify({ expectedEmail: "work@example.com", accountPool: {
+    pluginId: "example-pool", accountId: "11111111-1111-4111-8111-111111111111", organizationUuid: "22222222-2222-4222-8222-222222222222",
+  } }));
+  const requests = new Map<string, number>();
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async url => {
+    const path = new URL(String(url)).pathname;
+    const count = (requests.get(path) ?? 0) + 1;
+    requests.set(path, count);
+    const catalog = path.endsWith("/mcp_servers");
+    if (count < (catalog ? 3 : 4)) throw new TypeError("fetch failed");
+    return Response.json(catalog ? { data: [
+      { id: "mcpsrv_gmail", display_name: "Gmail" }, { id: "mcpsrv_slack", display_name: "Slack" }, { id: "mcpsrv_jira", display_name: "Atlassian MCP" },
+    ] } : {});
+  }));
+  const ready = vi.fn(), attempts: ConnectionAttempt[] = [];
+  const connections = await connectSources(new AbortController().signal, config, ready, a => attempts.push(a));
+  expect(ready).toHaveBeenCalledTimes(3);
+  expect(attempts).toHaveLength(16);
+  expect(syncRunSchema.shape.connectionAttempts.parse(attempts)).toEqual(attempts);
+  for (const [source, connector] of Object.entries(connections)) {
+    if ("error" in connector) throw new Error(connector.error);
+    expect(attempts.filter(a => a.source === source).map(a => [a.attempt, a.outcome])).toEqual([
+      [1, "failed"], [2, "failed"], [3, "failed"], [4, "connected"],
+    ]);
+    await connector.close();
+  }
+  expect(mock.calls).not.toHaveBeenCalled();
 });
 
 it("accepts known Jira aliases, prefers the existing connector and skips ineligible entries", () => {

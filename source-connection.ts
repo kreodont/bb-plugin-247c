@@ -2,6 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sourceThrownFailure } from "./source-errors.js";
 import { connectionFailure, type ConnectionHttp, type HandshakeAttempt } from "./source-diagnostics.js";
 
+const MAX_SETUP_ATTEMPTS = 4;
+
 type Handshake = {
   connect(signal: AbortSignal): Promise<void>;
   listTools(signal: AbortSignal): Promise<readonly string[]>;
@@ -43,10 +45,14 @@ export async function establishSourceConnection<T extends Handshake>(create: () 
         const failure = sourceThrownFailure(cause);
         report({ outcome: parent.aborted ? "cancelled" : deadline.signal.aborted ? "timed_out" : "failed", failure: deadline.signal.aborted ? "request_timeout" : connectionFailure(failure), retryable: failure.retryable, rateLimited: failure.rateLimited, ...(failure.status ? { status: failure.status } : {}) });
         await session.close().catch(() => {});
-        if (signal.aborted || attempt >= 2 || !failure.retryable) {
+        if (signal.aborted || attempt >= MAX_SETUP_ATTEMPTS || !failure.retryable) {
           throw new Error(`Source connection failed during ${stage} after ${attempt} attempt${attempt === 1 ? "" : "s"}: ${failure.message}. No source data was read.`);
         }
-        await delay(options.retryDelayMs ?? (failure.rateLimited ? 5000 : 1000), undefined, { signal });
+        const backoffMs = (failure.rateLimited ? 5000 : 1000) * 2 ** (attempt - 1);
+        const retryAfter = session.http?.find(h => h.stage === stage && h.status === failure.status && h.retryAfterSeconds !== undefined);
+        // The shared deadline cancels long waits. Bound the timer even for oversized Retry-After values.
+        const waitMs = Math.min(budgetMs, Math.max(backoffMs, (retryAfter?.retryAfterSeconds ?? 0) * 1000));
+        await delay(options.retryDelayMs ?? waitMs, undefined, { signal });
       }
     }
   } catch (cause) {

@@ -1,3 +1,11 @@
+# 0.5.189
+
+Gmail, Slack and Jira now make up to four connection attempts per source
+when setup fails temporarily. Retries wait 1, 2 and 4 seconds, or longer
+when a service limits requests. Each source keeps its 45-second setup
+deadline and separate reading budget. Check history records every attempt.
+No database migration is required.
+
 # 0.5.188
 
 Waiting tasks can now reopen on a chosen date and time. A worker checks

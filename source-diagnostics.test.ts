@@ -32,7 +32,7 @@ it("retains SSE upstream failure status without recording the payload", async ()
   const attempts: HandshakeAttempt[] = [];
   await expect(establishSourceConnection(() => ({ connect: async () => { throw new Error('event: message\ndata: {"status":503,"message":"upstream reset"}'); }, listTools: async () => ["read"], close: async () => {} }),
     ["read"], new AbortController().signal, { retryDelayMs: 0, onAttempt: a => attempts.push(a) })).rejects.toThrow("HTTP 503");
-  expect(attempts).toHaveLength(2);
+  expect(attempts.map(a => a.attempt)).toEqual([1, 2, 3, 4]);
   expect(attempts.every(a => a.status === 503 && !a.rateLimited && a.retryable)).toBe(true);
 });
 
