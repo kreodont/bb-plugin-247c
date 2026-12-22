@@ -1,3 +1,10 @@
+# 0.5.190
+
+Source setup now recognizes HTTP status codes that the MCP client returns
+separately from the error message. Temporary gateway failures and rate limits
+can trigger retries even with an empty response. A permission denial stops
+the connection attempt even if its message mentions a timeout.
+
 # 0.5.189
 
 Gmail, Slack and Jira now make up to four connection attempts per source

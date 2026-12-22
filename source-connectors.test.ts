@@ -4,7 +4,8 @@ import type { ConnectionAttempt } from "./source-diagnostics.js";
 const mock = vi.hoisted(() => ({ jira: Promise.resolve(), jiraFails: true, jiraModern: false, calls: vi.fn(async () => ({})) }));
 vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
 vi.mock("./source-pool-auth.js", () => ({ poolAccessToken: vi.fn(async () => "test-secret") }));
-vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
+vi.mock("@modelcontextprotocol/sdk/client/streamableHttp.js", async importOriginal => ({
+  ...await importOriginal<typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js")>(),
   StreamableHTTPClientTransport: class { constructor(readonly url: URL, readonly options: { fetch: typeof fetch }) {} },
 }));
 vi.mock("@modelcontextprotocol/sdk/client/index.js", () => ({

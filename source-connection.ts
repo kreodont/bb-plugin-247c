@@ -1,8 +1,20 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { sourceThrownFailure } from "./source-errors.js";
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { SourceRequestError, sourceThrownFailure } from "./source-errors.js";
 import { connectionFailure, type ConnectionHttp, type HandshakeAttempt } from "./source-diagnostics.js";
 
 const MAX_SETUP_ATTEMPTS = 4;
+
+function setupFailure(cause: unknown): SourceRequestError {
+  const failure = sourceThrownFailure(cause);
+  // Keep the upstream status from a gateway response. The MCP client can also
+  // put the HTTP status only in code, including when the response body is empty.
+  const code = cause instanceof StreamableHTTPError ? cause.code : undefined;
+  if (!failure.status && code !== undefined && code >= 400 && code <= 599) {
+    return new SourceRequestError(failure.message, code);
+  }
+  return failure;
+}
 
 type Handshake = {
   connect(signal: AbortSignal): Promise<void>;
@@ -42,7 +54,7 @@ export async function establishSourceConnection<T extends Handshake>(create: () 
         report({ outcome: "connected", retryable: false, rateLimited: false });
         return session;
       } catch (cause) {
-        const failure = sourceThrownFailure(cause);
+        const failure = setupFailure(cause);
         report({ outcome: parent.aborted ? "cancelled" : deadline.signal.aborted ? "timed_out" : "failed", failure: deadline.signal.aborted ? "request_timeout" : connectionFailure(failure), retryable: failure.retryable, rateLimited: failure.rateLimited, ...(failure.status ? { status: failure.status } : {}) });
         await session.close().catch(() => {});
         if (signal.aborted || attempt >= MAX_SETUP_ATTEMPTS || !failure.retryable) {

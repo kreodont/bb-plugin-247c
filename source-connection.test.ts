@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { establishSourceConnection } from "./source-connection.js";
 import type { HandshakeAttempt } from "./source-diagnostics.js";
@@ -46,10 +47,27 @@ it.each([
 
 it("respects a longer Retry-After from the failed setup stage", async () => {
   const first = { ...session(), http: [{ stage: "tool discovery" as const, status: 429, elapsedMs: 1, retryAfterSeconds: 12 }] };
-  first.listTools.mockRejectedValue(new Error("HTTP 429"));
+  first.listTools.mockRejectedValue(new StreamableHTTPError(429, "Error POSTing to endpoint: "));
   const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(session());
   await establishSourceConnection(create, ["read"], signal());
   expect(vi.mocked(delay).mock.calls.map(c => c[0])).toEqual([12000]);
+});
+
+it.each([502, 503, 504])("retries MCP transport status %i without a status in the message", async status => {
+  const first = session(), next = session(), attempts: HandshakeAttempt[] = [];
+  first.connect.mockRejectedValue(new StreamableHTTPError(status, "Error POSTing to endpoint: Upstream failure"));
+  const create = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next);
+  await expect(establishSourceConnection(create, ["read"], signal(), { onAttempt: a => attempts.push(a) })).resolves.toBe(next);
+  expect(attempts[0]).toMatchObject({ status, failure: "transport", retryable: true });
+  expect(vi.mocked(delay).mock.calls.map(c => c[0])).toEqual([1000]);
+});
+
+it("stops on an MCP permission error even when its text suggests a retry", async () => {
+  const s = session(), attempts: HandshakeAttempt[] = [];
+  s.connect.mockRejectedValue(new StreamableHTTPError(403, "Error POSTing to endpoint: Request timed out for this account"));
+  await expect(establishSourceConnection(() => s, ["read"], signal(), { onAttempt: a => attempts.push(a) })).rejects.toThrow("HTTP 403");
+  expect(attempts).toMatchObject([{ status: 403, failure: "access_denied", retryable: false }]);
+  expect(delay).not.toHaveBeenCalled();
 });
 
 it("bounds repeated setup failures and names the stage without claiming any reads", async () => {
