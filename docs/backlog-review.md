@@ -1,6 +1,6 @@
 # Backlog review
 
-Open **Backlog** beside Search. All open and waiting tasks are selected initially.
+Open **System → Backlog review**. All open and waiting tasks are selected initially.
 Uncheck individual tasks, or use Select all and Clear selection. Filtering changes
 the visible rows, not the selection. **Review selected** starts a visible review
 chat in the configured task project, with up to three tasks per chat. Each
@@ -55,7 +55,7 @@ that corporate profile as described in [the setup-agent guide](setup-agent.md).
 
 Enable `backlogPreferClosure` locally to resolve residual doubt in favor of
 closing a satisfied request with no concrete remaining obligation. Future real
-follow-ups can reopen it through Proposals. This preference is supplied on each
+follow-ups can reopen it through a new proposal. This preference is supplied on each
 task read, including in a review already running; no conversation restart is
 needed. Unread sources and explicit unresolved requests remain visible.
 

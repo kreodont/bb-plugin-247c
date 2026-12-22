@@ -12,5 +12,8 @@ export const automationStateSchema = z.object({
   enabled: z.boolean(), since: z.string().nullable(), maximumWorkers: z.number(),
   paused: z.array(z.object({ taskId: z.string(), title: z.string(), until: z.string() })),
   sessions: z.array(z.object({ taskId: z.string(), title: z.string(), threadId: z.string().nullable(), sessionId: z.string(), state: z.string(), note: z.string().nullable() })),
-  queued: z.number(), errors: z.array(z.object({ id: z.string(), taskId: z.string().optional(), message: z.string(), retryable: z.boolean(), threadId: z.string().nullable() })),
+  queued: z.number(), errors: z.array(z.object({ id: z.string(), taskId: z.string().optional(), message: z.string(), retryable: z.boolean(), threadId: z.string().nullable(),
+    // Name the work behind a problem. Closed tasks keep theirs out of the way.
+    title: z.string().optional(), closed: z.boolean().default(false), dismissible: z.boolean().default(false) })),
 });
+export type AutomationState = z.infer<typeof automationStateSchema>;

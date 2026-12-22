@@ -1,4 +1,6 @@
-import { statusNeedsStoppedSession } from "./task-status.js";
+import { isLiveTask, statusNeedsStoppedSession } from "./task-status.js";
+import type { AutomationState } from "./automation-contracts.js";
+import { PolicyError } from "./core/errors.js";
 import { canFinishForSource, SourceSessionBusy } from "./source-session.js";
 import { sessionFinishMode } from "./finish-mode.js";
 import { randomUUID } from "node:crypto";
@@ -43,11 +45,15 @@ export class AutomaticWork {
     const control = this.control();
     const paused = (this.repo.db.prepare("SELECT key,value_json FROM automation_state WHERE key LIKE 'pause:%'").all() as { key: string; value_json: string }[])
       .map(row => ({ taskId: row.key.slice(6), title: this.repo.kernel.getTask(row.key.slice(6)).title, until: JSON.parse(row.value_json).until as string }));
-    const errors: { id: string; message: string; retryable: boolean; threadId: string | null; taskId?: string }[] = (this.repo.db.prepare("SELECT key,value_json FROM automation_state WHERE key LIKE 'error:%'").all() as { key: string; value_json: string }[])
-      .map(row => ({ id: row.key.slice(6), message: String(JSON.parse(row.value_json).message), retryable: true, threadId: null }));
-    for (const row of this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE status='applied' AND json_extract(value_json,'$.chatDelivery.automatic')=1 AND json_extract(value_json,'$.chatDelivery.state') IN ('failed','uncertain')").all() as { value_json: string }[]) {
+    const errors: AutomationState["errors"] = (this.repo.db.prepare("SELECT key,value_json FROM automation_state WHERE key LIKE 'error:%'").all() as { key: string; value_json: string }[])
+      .map(row => {
+        const id = row.key.slice(6);
+        return { id, message: String(JSON.parse(row.value_json).message), threadId: null, ...this.problem(id) };
+      });
+    for (const row of this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE status='applied' AND json_extract(value_json,'$.chatDelivery.automatic')=1 AND json_extract(value_json,'$.chatDelivery.dismissedAt') IS NULL AND json_extract(value_json,'$.chatDelivery.state') IN ('failed','uncertain')").all() as { value_json: string }[]) {
       const candidate = JSON.parse(row.value_json) as SyncCandidate, delivery = candidate.chatDelivery!;
-      errors.push({ id: `delivery:${candidate.id}`, message: delivery.error ?? "The automatic update could not be delivered.", retryable: delivery.state === "failed", threadId: delivery.threadId });
+      errors.push({ id: `delivery:${candidate.id}`, message: delivery.error ?? "The automatic update could not be delivered.", retryable: delivery.state === "failed", threadId: delivery.threadId,
+        ...this.work(candidate.resultTaskId ?? candidate.taskId, candidate.title), dismissible: true });
     }
     const checks = this.repo.db.prepare(`SELECT t.id,t.title,json_extract(w.value_json,'$.state') AS state,
         json_extract(w.value_json,'$.threadId') AS thread_id
@@ -59,12 +65,49 @@ export class AutomaticWork {
     for (const check of checks) {
       if (check.state === "opening" || check.state === "scheduled") { waiting++; continue; }
       const reason = check.state === "failed" ? "Scheduled chat could not open" : "Check the chat before repeating this follow-up";
-      errors.push({ id: `waiting:${check.id}`, taskId: check.id, message: `${reason} · ${check.title}`, retryable: false, threadId: check.thread_id });
+      errors.push({ id: `waiting:${check.id}`, message: `${reason} · ${check.title}`, retryable: false, threadId: check.thread_id, ...this.work(check.id, check.title), dismissible: false });
     }
     const queued = waiting + (this.repo.db.prepare("SELECT count(*) AS n FROM source_sync_candidates WHERE status='applied' AND json_extract(value_json,'$.chatDelivery.automatic')=1 AND json_extract(value_json,'$.chatDelivery.state')='pending'").get() as { n: number }).n;
     return { ...control, monthlyWaitingChecks: !!this.settings().monthlyWaitingChecks, maximumWorkers: this.settings().automaticMaximumWorkers, paused, errors, queued,
       sessions: this.sessions().filter(s => !["cancelled", "rejected"].includes(s.status)).map(s => ({ taskId: s.taskId, title: this.repo.kernel.getTask(s.taskId).title,
         sessionId: s.id, threadId: s.workerThreadId, state: s.status === "blocked" ? "blocked" : ["collecting", "review_starting", "reviewing"].includes(s.status) ? "reviewing" : s.automation!.state, note: s.automation!.note ?? s.error ?? null })) };
+  }
+  private work(taskId: string | null, title: string) {
+    if (!taskId) return { title, closed: false };
+    const task = this.repo.kernel.getTask(taskId);
+    return { taskId, title: task.title, closed: !isLiveTask(task.status) };
+  }
+  // An error is stored under the session or source proposal that raised it.
+  private problem(id: string) {
+    const row = this.repo.db.prepare("SELECT value_json FROM sessions WHERE id=?").get(id) as { value_json: string } | undefined;
+    if (row) {
+      const session = sessionSchema.parse(JSON.parse(row.value_json));
+      // A chat archived before Finish has no review to run again. Retrying would
+      // only restore the same message on the next cycle, so offer to dismiss it.
+      const unfinished = session.status === "blocked" && !session.finishedAt;
+      return { ...this.work(session.taskId, ""), retryable: !unfinished, dismissible: session.status === "blocked" };
+    }
+    const candidate = this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE id=?").get(id) as { value_json: string } | undefined;
+    const source = candidate && JSON.parse(candidate.value_json) as SyncCandidate;
+    return { ...(source ? this.work(source.taskId, source.title) : { closed: false }), retryable: true, dismissible: false };
+  }
+  // Stop reporting a problem the user has already dealt with. The task, session
+  // status, saved conversation and pending proposals stay exactly as they are.
+  dismiss(id: string) {
+    const at = this.clock().toISOString();
+    if (id.startsWith("delivery:")) {
+      const candidate = this.sources.candidate(id.slice(9)), delivery = candidate.chatDelivery;
+      if (!delivery || !["failed", "uncertain"].includes(delivery.state)) throw new PolicyError("This update no longer needs attention. Refresh the page.");
+      this.repo.db.prepare("UPDATE source_sync_candidates SET value_json=? WHERE id=?").run(JSON.stringify({ ...candidate, chatDelivery: { ...delivery, dismissedAt: at } }), candidate.id);
+      this.repo.changed();
+    } else {
+      const session = this.sessions().find(s => s.id === id);
+      if (session?.status !== "blocked") throw new PolicyError("Only a stopped session can be dismissed. Decide pending proposals in the task list.");
+      this.repo.saveSession({ ...session, automation: { ...session.automation!, appliedAt: at } });
+      this.repo.sessionEvent(id, "automation-dismissed", "The user dismissed this automatic-work problem. The task, session status and saved conversation are unchanged.");
+      this.remove(`error:${id}`);
+    }
+    return this.state();
   }
   async retry(id: string) {
     if (id.startsWith("delivery:")) {

@@ -26,7 +26,7 @@ export function ReportedEditor({ taskId, threadId, close, saved }: { taskId: str
     flight.current = true; setBusy(true); setError(null);
     try {
       const minutes = parseMinutes(draft), item = snapshot.item;
-      if (item && item.reportedDate !== snapshot.date) throw new Error("This entry is reported on another date. Use Day Plan to review it.");
+      if (item && item.reportedDate !== snapshot.date) throw new Error("This entry is reported on another date. Open Time to review it.");
       const key = JSON.stringify([snapshot.date, item?.id, item?.revision, minutes]);
       if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
       if (item) await rpc.call("dayEdit", { id: item.id, revision: item.revision, requestId: request.current.id, operation: "set", reportedMinutes: minutes });

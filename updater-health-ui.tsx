@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
-import { localDay } from "./day-contracts.js";
 import type { rpcContract } from "./contracts.js";
 import type { UpdaterHealthState } from "./updater-health-contracts.js";
+import type { UpdateStatus } from "./navigation.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
+import { Row } from "./desk-ui.js";
+import { useTaskListShown } from "./task-list-presence.js";
 import { coverageDetail, incompleteCoverage, isRoutineCoverageDeferral } from "./source-coverage-health.js";
 
 export function useUpdaterHealth() {
@@ -48,7 +50,7 @@ function HealthDetails({ data }: { data: UpdaterHealthState }) {
 
 export function analysisStateLabel(state: string) {
   return ({ launching: "Starting analysis", analyzing: "Analyzing", ready: "Saved; import pending",
-    imported: "Imported into Proposals", failed: "Needs repair" } as Record<string, string>)[state] ?? state;
+    imported: "Imported", failed: "Needs repair" } as Record<string, string>)[state] ?? state;
 }
 function SavedAnalysisAttempt({ threadId }: { threadId: string }) {
   const rpc = useRpc<typeof rpcContract>();
@@ -62,49 +64,73 @@ function SavedAnalysisAttempt({ threadId }: { threadId: string }) {
   </div>;
 }
 
-function statusPath(data: UpdaterHealthState | null) {
-  return data?.calendarAlert ? `day/${localDay(new Date(), data.timeZone)}` : "updates";
-}
-
 function isAdvisory(data: UpdaterHealthState | null) {
   return Boolean(data && !data.calendarAlert && (data.status === "waiting" || data.status === "partial"));
 }
 
-export function UpdaterHealthBanner({ showHealthy = false }: { showHealthy?: boolean }) {
+/** Collection status on the Updates page, healthy or not. */
+export function UpdaterHealthBanner() {
   const { data, error } = useUpdaterHealth();
   const navigate = useBbNavigate();
-  if (error) return <div role="alert" className="m-4 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">{error}</div>;
-  if (!data?.configured || (!data.alert && !showHealthy)) return null;
-  const waiting = isAdvisory(data);
-  return <section role={data.alert && !waiting ? "alert" : "status"} aria-label="Source updater status" className={`m-4 max-h-48 shrink-0 overflow-auto rounded-lg border p-4 ${waiting ? "border-amber-400/60 bg-amber-400/10" : data.alert ? "border-destructive/40 bg-destructive/5" : "border-border"}`}>
+  if (error) return <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-sm">{error}</div>;
+  if (!data?.configured) return null;
+  const waiting = isAdvisory(data), analysis = data.analysisThreads ?? [];
+  return <section role={data.alert && !waiting ? "alert" : "status"} aria-label="Source updater status" className={`max-h-64 overflow-auto rounded-xl border p-4 ${waiting ? "border-amber-400/60 bg-amber-400/10" : data.alert ? "border-destructive/40 bg-destructive/5" : "border-border"}`}>
     <p className={`font-medium ${waiting ? "text-amber-800 dark:text-amber-300" : data.alert ? "text-destructive" : ""}`}>{data.title}</p>
     <HealthDetails data={data} />
-    {Boolean(incompleteCoverage(data.sourceCoverage).length) && <Button className="mt-2" size="sm" variant="outline" onClick={() => navigate.toPluginPanel("desk", { subPath: "updates" })}>View collection gaps</Button>}
-    {data.calendarAlert && <Button className="mt-2" size="sm" variant="outline" onClick={() => navigate.toPluginPanel("desk", { subPath: statusPath(data) })}>Open calendar</Button>}
-    {showHealthy && Boolean(data.analysisThreads?.length) && <div className="mt-2">
-      <Button size="sm" variant="outline" onClick={() => navigate.toThread(data.analysisThreads![0].threadId)}>Analysis conversation</Button>
-      <span className="ml-2 text-xs">{analysisStateLabel(data.analysisThreads![0].state)} · {data.analysisThreads![0].model} · {data.analysisThreads![0].reasoningLevel}</span>
-      <details className="mt-2 text-xs"><summary>Analysis history · {data.analysisThreads!.length}</summary>{data.analysisThreads!.map(thread => <div key={thread.threadId} className="mt-1"><Button size="sm" variant="ghost" onClick={() => navigate.toThread(thread.threadId)}>{thread.title}</Button> · {analysisStateLabel(thread.state)}{thread.error && <p>{thread.error}</p>}{thread.hasSavedAttempt && <SavedAnalysisAttempt threadId={thread.threadId} />}</div>)}</details>
+    {analysis.length > 0 && <div className="mt-2">
+      <Button size="sm" variant="outline" onClick={() => navigate.toThread(analysis[0].threadId)}>Analysis conversation</Button>
+      <span className="ml-2 text-xs">{analysisStateLabel(analysis[0].state)} · {analysis[0].model} · {analysis[0].reasoningLevel}</span>
+      <details className="mt-2 text-xs"><summary>Analysis history · {analysis.length}</summary>{analysis.map(thread => <div key={thread.threadId} className="mt-1"><Button size="sm" variant="ghost" onClick={() => navigate.toThread(thread.threadId)}>{thread.title}</Button> · {analysisStateLabel(thread.state)}{thread.error && <p>{thread.error}</p>}{thread.hasSavedAttempt && <SavedAnalysisAttempt threadId={thread.threadId} />}</div>)}</details>
     </div>}
-    {(showHealthy || data.alert || data.pendingRecords > 0) && data.nextRunAt && <p className="mt-2 text-xs text-muted-foreground">Next scheduled run: {timestamp(data.nextRunAt, data.timeZone)}</p>}
+    {data.nextRunAt && <p className="mt-2 text-xs text-muted-foreground">Next scheduled run: {timestamp(data.nextRunAt, data.timeZone)}</p>}
   </section>;
+}
+
+/** Queued analysis and routine deferrals resolve themselves; everything else
+ * means new work may be missing from the panel. */
+export function needsAttention({ data, error }: Pick<ReturnType<typeof useUpdaterHealth>, "data" | "error">) {
+  return Boolean(error) || Boolean(data?.alert) && !(isAdvisory(data) && data!.status !== "partial") && !isRoutineCoverageDeferral(data);
+}
+
+/** The header shows when the sources were last read. The date replaces the time
+ * once that was not today. */
+export function updateStatus({ data, error }: Pick<ReturnType<typeof useUpdaterHealth>, "data" | "error">, now = Date.now()): UpdateStatus | undefined {
+  if (!data && !error) return undefined;
+  const format = (options: Intl.DateTimeFormatOptions) => (value: number) => new Intl.DateTimeFormat("en-GB", { ...options, timeZone: data?.timeZone }).format(value);
+  const day = format({ day: "numeric", month: "short" }), time = format({ hour: "2-digit", minute: "2-digit" }), alert = needsAttention({ data, error });
+  const last = data?.lastSuccessAt, next = data?.nextRunAt;
+  return {
+    when: last ? day(last) === day(now) ? time(last) : day(last) : null,
+    detail: [error ?? (alert ? data!.title : null), data?.running ? "Checking now" : null, last ? `Last check ${day(last)}, ${time(last)}` : "No completed check yet", next ? `Next ${day(next)}, ${time(next)}` : null].filter(Boolean).join(". "),
+    tone: !alert ? "ok" : !error && isAdvisory(data) ? "partial" : "failed", running: Boolean(data?.running),
+  };
+}
+
+export function SourceAlertRow({ health }: { health: ReturnType<typeof useUpdaterHealth> }) {
+  const navigate = useBbNavigate(), { data, error } = health;
+  if (!needsAttention(health)) return null;
+  const partial = !error && isAdvisory(data);
+  return <Row label="Source updater status" title={error ? "Source checks: status unavailable" : data!.title}
+    marker={<Icon name="AlertCircle" aria-hidden="true" className={`size-4 ${partial ? "text-amber-600 dark:text-amber-400" : "text-destructive"}`} />}
+    line={<p role={partial ? "status" : "alert"} className="line-clamp-3 whitespace-pre-wrap break-words">{error ?? (data!.calendarAlert ? data!.calendar?.lastError ?? data!.calendar?.message ?? "Meetings and day totals may be out of date." : data!.detail)}</p>}
+    actions={<Button size="sm" variant="outline" onClick={() => navigate.toPluginPanel("desk", { subPath: "updates" })}>Details</Button>} />;
 }
 
 export function UpdaterHealthBadge() {
   const { data, error } = useUpdaterHealth();
   const navigate = useBbNavigate();
-  if (!error && (!data?.alert || (isAdvisory(data) && data.status !== "partial"))) return null;
-  if (!error && isRoutineCoverageDeferral(data)) return null;
+  if (!needsAttention({ data, error })) return null;
   const label = error ? "Source updater status unavailable" : data!.title;
-  return <button type="button" data-c247-updater-shortcut="" aria-label={label} title={`${label}. Open update status`}
+  return <button type="button" data-c247-updater-shortcut="" aria-label={label} title={`${label}. Open Updates`}
     className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-bold text-white ${!error && data?.status === "partial" && !data.calendarAlert ? "bg-amber-600" : "bg-destructive"}`}
-    onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); navigate.toPluginPanel("desk", { subPath: statusPath(data) }); }}>!</button>;
+    onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); navigate.toPluginPanel("desk", { subPath: "updates" }); }}>!</button>;
 }
 
 const DISMISSED_KEY = "247c:updater-dismissed-incident";
 export function UpdaterHealthNotification() {
   const { data, error } = useUpdaterHealth();
-  const navigate = useBbNavigate();
+  const navigate = useBbNavigate(), listed = useTaskListShown();
   const [dismissed, setDismissed] = useState<string | null>(() => { try { return localStorage.getItem(DISMISSED_KEY); } catch { return null; } });
   useEffect(() => {
     const changed = (event: StorageEvent) => { if (event.key === DISMISSED_KEY) setDismissed(event.newValue); };
@@ -118,14 +144,14 @@ export function UpdaterHealthNotification() {
     }
   }, [data?.configured, data?.alert, error]);
   const incident = error ? "monitor-unavailable" : data?.incidentId;
-  if (!incident || incident === dismissed || (!error && (!data?.alert || isAdvisory(data)))) return null;
+  if (listed || !incident || incident === dismissed || (!error && (!data?.alert || isAdvisory(data)))) return null;
   const dismiss = () => { setDismissed(incident); try { localStorage.setItem(DISMISSED_KEY, incident); } catch { /* The banner remains visible. */ } };
   return <aside role="alert" aria-label="247C updater notification" className="fixed bottom-4 right-4 z-50 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-destructive/50 bg-background p-4 shadow-lg">
     <div className="flex items-start gap-3"><Icon name="AlertCircle" className="mt-0.5 size-5 shrink-0 text-destructive" /><div className="min-w-0 flex-1">
       <p className="font-medium">247C: {error ? "updater status unavailable" : data!.title}</p>
-      <p className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-sm">{error ?? (data?.calendarAlert ? "Calendar sync failed. Meetings and day totals may be out of date." : data?.incidentId?.startsWith("coverage/") ? data.detail : "Source checks need attention. An empty proposal list does not mean there is no new work.")}</p>
+      <p className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-sm">{error ?? (data?.calendarAlert ? "Calendar sync failed. Meetings and day totals may be out of date." : data?.incidentId?.startsWith("coverage/") ? data.detail : "Source checks need attention. An empty task list does not mean there is no new work.")}</p>
       {data && <p className="mt-2 text-xs text-muted-foreground">{data.calendarAlert ? "Last successful calendar sync" : "Last successful run"}: {timestamp(data.calendarAlert ? (data.calendar?.completedAt ? Date.parse(data.calendar.completedAt) : null) : data.lastSuccessAt, data.timeZone)} · {data.timeZone}</p>}
-      <div className="mt-3 flex gap-2"><Button size="sm" onClick={() => { navigate.toPluginPanel("desk", { subPath: statusPath(data) }); dismiss(); }}>{data?.calendarAlert ? "Open calendar" : "Open update status"}</Button><Button size="sm" variant="ghost" onClick={dismiss}>Dismiss notification</Button></div>
+      <div className="mt-3 flex gap-2"><Button size="sm" onClick={() => { navigate.toPluginPanel("desk", { subPath: "updates" }); dismiss(); }}>Open updates</Button><Button size="sm" variant="ghost" onClick={dismiss}>Dismiss notification</Button></div>
     </div></div>
   </aside>;
 }

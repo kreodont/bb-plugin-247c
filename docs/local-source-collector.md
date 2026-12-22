@@ -1,7 +1,7 @@
 # Local source collectors
 
 An authorized local collector can submit Teams, Outlook and ClickUp findings to
-the same **Proposals** inbox as native source checks. Configure its trusted local
+the same list of decisions as native source checks. Configure its trusted local
 folder in the `sourceImportRoot` plugin setting. An empty setting disables imports.
 The collector should keep raw connector receipts outside model-writable output and
 assemble the final bundle itself. This folder is a trust boundary: a content hash

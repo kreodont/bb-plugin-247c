@@ -57,11 +57,12 @@ it("starts once, shows durable progress, navigates to the review and stops it", 
   await waitFor(() => expect((slot.getByRole("button", { name: "Review selected · 1" }) as HTMLButtonElement).disabled).toBe(false));
 });
 
-it("keeps the Backlog tab visible beside Search", async () => {
+it("leads back to System, where the review is listed with the other tools", async () => {
   const { slot } = await setup();
-  const tab = slot.getByRole("button", { name: "Backlog" });
-  fireEvent.click(tab);
-  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path: "desk", options: { subPath: "backlog" } });
+  const [nav, back] = slot.getAllByRole("button", { name: "System" });
+  expect(nav.getAttribute("aria-current")).toBe("page");
+  fireEvent.click(back);
+  expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ method: "toPluginPanel", path: "desk", options: { subPath: "system" } });
 });
 
 it("continues stopped work once without navigating away", async () => {

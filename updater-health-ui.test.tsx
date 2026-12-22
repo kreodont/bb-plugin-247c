@@ -4,9 +4,22 @@ import { fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { CapturedPluginApp, RenderedSlot } from "@get-bb/plugin-sdk/testing/app";
 import { emptyUpdaterHealth } from "./updater-health.js";
-import { UpdaterHealthBanner } from "./updater-health-ui.js";
+import { updateStatus, UpdaterHealthBanner } from "./updater-health-ui.js";
 import { withCalendarHealth } from "./calendar-health.js";
 import { coverageHealth } from "./source-coverage-health.js";
+
+it("gives the header the last check, and the reason when something is wrong", () => {
+  const at = (value: string) => Date.parse(value), now = at("2026-12-22T14:20:00Z");
+  const data = { ...emptyUpdaterHealth(now), configured: true, timeZone: "Europe/Athens", lastSuccessAt: at("2026-12-22T14:03:00Z"), nextRunAt: at("2026-12-22T15:00:00Z") };
+  expect(updateStatus({ data: null, error: null }, now)).toBeUndefined();
+  expect(updateStatus({ data, error: null }, now)).toEqual({ when: "16:03", detail: "Last check 22 Dec, 16:03. Next 22 Dec, 17:00", tone: "ok", running: false });
+  // An older check shows its date, so yesterday's time is never read as today's.
+  expect(updateStatus({ data: { ...data, lastSuccessAt: at("2026-12-21T20:00:00Z") }, error: null }, now)!.when).toBe("21 Dec");
+  expect(updateStatus({ data: { ...data, running: true }, error: null }, now)).toMatchObject({ when: "16:03", running: true, tone: "ok" });
+  expect(updateStatus({ data: { ...data, status: "failed", alert: true, title: "Source checks failed" }, error: null }, now)).toMatchObject({ when: "16:03", tone: "failed", detail: expect.stringContaining("Source checks failed. Last check") });
+  expect(updateStatus({ data: { ...data, status: "partial", alert: true, title: "Some records were skipped" }, error: null }, now)!.tone).toBe("partial");
+  expect(updateStatus({ data: null, error: "Unable to read updater status." }, now)).toMatchObject({ when: null, tone: "failed" });
+});
 
 it("shows calendar failures in the banner, sidebar and notification even with no source updater configured", async () => {
   const state = withCalendarHealth({ ...emptyUpdaterHealth(0), timeZone: "Europe/Athens" }, { status: "error", startedAt: "2026-11-05T15:00:00Z",
@@ -15,8 +28,6 @@ it("shows calendar failures in the banner, sidebar and notification even with no
   await banner.findByLabelText("Calendar sync error");
   expect(banner.getByText("Outlook returned a series")).toBeTruthy();
   expect(banner.getByText(/Last successful calendar sync:/).textContent).toContain("16:02");
-  fireEvent.click(banner.getByRole("button", { name: "Open calendar" }));
-  expect(banner.inspection.navigateCalls[0]).toMatchObject({ method: "toPluginPanel", path: "desk", options: { subPath: expect.stringMatching(/^day\//) } });
   banner.lifecycle.unmount();
   const badge = renderSlot({ component: app.navPanels[0].experimental_sidebarAccessory! }, {}, { rpc: {
     updaterHealth: () => state, list: () => ({ total: 1, pendingTotal: 0 }), day: () => ({ totals: { reportedMinutes: 0 }, date: "2026-11-05", timeZone: "Europe/Athens" }),
@@ -26,7 +37,9 @@ it("shows calendar failures in the banner, sidebar and notification even with no
   const overlay = renderSlot(app.appOverlays.find(row => row.id === "updater-health-notification")!, {}, { rpc: { updaterHealth: () => state } }); mounts.push(overlay);
   await overlay.findByRole("alert");
   expect(overlay.getByText(/Meetings and day totals/)).toBeTruthy();
-  expect(overlay.getByRole("button", { name: "Open calendar" })).toBeTruthy();
+  // Sources show the calendar status and the button that checks it again.
+  fireEvent.click(overlay.getByRole("button", { name: "Open updates" }));
+  expect(overlay.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } }]);
 });
 
 it("distinguishes source activity from a calendar retry and removes the warning after recovery", async () => {
@@ -63,8 +76,6 @@ it("shows fresh collection gaps in yellow and old gaps in the sidebar and global
   expect((await slot.findByRole("status", { name: "Source updater status" })).className).toContain("border-amber-");
   expect(slot.getByRole("button", { name: state.title }).className).toContain("bg-amber-");
   expect(slot.queryByRole("alert")).toBeNull();
-  fireEvent.click(slot.getByRole("button", { name: "View collection gaps" }));
-  expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } }]);
   state = coverageHealth({ ...warning, sourceCoverage: [{ ...coverage, fullyCheckedThrough: "2026-11-18T08:00:00Z" }] })!;
   await slot.behavior.emitRealtime("updater-health-changed", {});
   expect((await slot.findByRole("alert", { name: "Source updater status" })).className).toContain("border-destructive");
@@ -90,13 +101,13 @@ it("keeps collection gaps visible alongside an analysis failure", async () => {
 it("distinguishes a saved submission from import and exposes the retained rejection", async () => {
   const state = { ...warning, analysisThreads: [{ threadId: "analysis", title: "Saved analysis", state: "ready",
     startedAt: 1, model: "model", reasoningLevel: "medium", error: "Unknown passage r9.p1", hasSavedAttempt: true }] };
-  const slot = renderSlot({ component: UpdaterHealthBanner }, { showHealthy: true }, { rpc: {
+  const slot = renderSlot({ component: UpdaterHealthBanner }, {}, { rpc: {
     updaterHealth: () => state,
     scriptAnalysisAttempt: () => ({ id: "attempt", at: 1, format: "references-v1", valid: false,
       error: "Unknown passage r9.p1", payload: { suggestions: [], skipped: [] } }),
   } }); mounts.push(slot);
   await slot.findAllByText(/Saved; import pending/);
-  expect(slot.queryByText("Imported into Proposals")).toBeNull();
+  expect(slot.queryByText("Imported")).toBeNull();
   fireEvent.click(slot.getByText(/Analysis history/));
   fireEvent.click(slot.getByRole("button", { name: "View saved submission" }));
   await slot.findByLabelText("Saved analysis submission");
@@ -108,7 +119,7 @@ it("shows a notification outside the 247C panel, dismisses only that incident an
   const overlay = app.appOverlays.find(row => row.id === "updater-health-notification")!;
   const slot = renderSlot(overlay, {}, { rpc: { updaterHealth: () => state } }); mounts.push(slot);
   await slot.findByRole("alert", { name: "247C updater notification" });
-  expect(slot.getByText(/An empty proposal list/)).toBeTruthy();
+  expect(slot.getByText(/An empty task list/)).toBeTruthy();
   fireEvent.click(slot.getByRole("button", { name: "Dismiss notification" }));
   expect(slot.queryByRole("alert")).toBeNull();
   await slot.behavior.emitRealtime("updater-health-changed", {});
@@ -118,7 +129,7 @@ it("shows a notification outside the 247C panel, dismisses only that incident an
   await waitFor(() => expect(localStorage.getItem("247c:updater-dismissed-incident")).toBeNull());
   state = { ...warning, incidentId: "incident_two" };
   await slot.behavior.emitRealtime("updater-health-changed", {});
-  fireEvent.click(await slot.findByRole("button", { name: "Open update status" }));
+  fireEvent.click(await slot.findByRole("button", { name: "Open updates" }));
   expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } });
 });
 
@@ -129,7 +140,7 @@ it("prioritizes the warning badge and opens update status without hiding the pro
     day: () => ({ totals: { reportedMinutes: 0 }, date: "2026-09-24", timeZone: "UTC" }),
   } }); mounts.push(slot);
   const alert = await slot.findByRole("button", { name: "Source updater is paused" });
-  expect(slot.getByRole("button", { name: "Proposals awaiting a decision: 2" })).toBeTruthy();
+  expect(slot.getByRole("button", { name: "Waiting for your decision: 2" })).toBeTruthy();
   fireEvent.click(alert);
   expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } });
 });
@@ -141,13 +152,18 @@ it("keeps the panel warning visible after the popup was dismissed", async () => 
     const { rpcContract } = await import("./contracts.js");
     const rpc = Object.fromEntries(Object.keys(rpcContract).map(name => [name, (input: unknown) => f.harness.behavior.callRpc(name, input)]));
     rpc.updaterHealth = async () => warning;
-    const slot = renderSlot(app.navPanels[0], { subPath: "proposals" }, { rpc }); mounts.push(slot);
-    const banner = await slot.findByRole("alert", { name: "Source updater status" });
-    expect(banner.textContent).toContain("Source updater is paused");
+    const slot = renderSlot(app.navPanels[0], { subPath: "tasks" }, { rpc }); mounts.push(slot);
+    const row = await slot.findByRole("listitem", { name: "Source updater status" });
+    expect(row.textContent).toContain("Source updater is paused");
+    expect(row.querySelector("[role=alert]")?.textContent).toContain("Paused after three failed runs");
+    // With missing sources, an empty list must not claim that nothing is waiting.
+    expect(slot.queryByText("Nothing needs you right now.")).toBeNull();
+    fireEvent.click(slot.getByRole("button", { name: "Details" }));
+    expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } }]);
+    slot.lifecycle.unmount();
+    const sources = renderSlot(app.navPanels[0], { subPath: "updates" }, { rpc }); mounts.push(sources);
+    const banner = await sources.findByRole("alert", { name: "Source updater status" });
     expect(banner.textContent).toContain("Last successful run:");
-    expect(banner.textContent).toContain("Paused after three failed runs");
-    await slot.findByRole("heading", { name: "No proposals are ready" });
-    expect(slot.queryByText("Everything reviewed")).toBeNull();
   } finally { await f.harness.lifecycle.dispose(); }
 });
 
@@ -226,7 +242,7 @@ it("links the latest analysis and history without taking focus when status chang
     { threadId: "thread_latest", title: "247C · Updates · 16 Oct 2026, 11:00:00", state: "analyzing", startedAt: 1, model: "test-model", reasoningLevel: "medium", error: null },
     { threadId: "thread_previous", title: "247C · Updates · 16 Oct 2026, 10:00:00", state: "imported", startedAt: 0, model: "test-model", reasoningLevel: "medium", error: null },
   ] };
-  const slot = renderSlot({ component: () => <UpdaterHealthBanner showHealthy /> }, {}, { rpc: { updaterHealth: () => state } }); mounts.push(slot);
+  const slot = renderSlot({ component: () => <UpdaterHealthBanner /> }, {}, { rpc: { updaterHealth: () => state } }); mounts.push(slot);
   const latest = await slot.findByRole("button", { name: "Analysis conversation" });
   await slot.behavior.emitRealtime("updater-health-changed", {});
   expect(slot.inspection.navigateCalls).toHaveLength(0);

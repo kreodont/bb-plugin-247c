@@ -8,13 +8,13 @@ To keep selected notes and record no additional time, leave **Reported time** ch
 
 For a new task, accepting any parts creates one task with the proposed title and the selected contents. Remaining parts refer to that same task. Rejecting parts alone does not create a task. After a partial decision, later source checks can merge new findings with the pending remainder. Reviewed source records remain excluded from automatic carryover.
 
-The common Proposals list honors part choices during bulk acceptance. Collapsing and reopening a proposal preserves its selection. Choices reset to all parts for a new proposal.
+**Needs you** honors part choices when you accept from the list. Closing and reopening a proposal preserves its selection. Choices reset to all parts for a new proposal.
 
 ## Persistence and conflicts
 
 ### Recovering a stale dossier proposal
 
-An outdated dossier or conversation proposal can be recovered in its own card, both in the task and in the shared **Proposals** list. Expand the proposal to see the recovery controls.
+An outdated dossier or conversation proposal can be recovered in its own card, both in the task and under **Needs you**. Open the proposal to see the recovery controls.
 
 **Refresh proposal** is available when the history proves that only priority changed and a standalone field proposal does not change priority. It prepares the same contents against the current task without calling a model. Missing history, changed task contents, proposed priority changes, and conversation records or knowledge require a human review instead.
 

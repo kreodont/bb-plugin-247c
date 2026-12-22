@@ -51,7 +51,8 @@ function UxFeedback() {
   </div>;
 }
 
-export function UxPageView() {
+/** Also shown in BB settings, where there is no panel to go back to. */
+export function UxPageView({ back }: { back?: ReactNode }) {
   const rpc = useRpc<typeof rpcContract>();
   const [report, setReport] = useState<UxReport>(), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [deleting, setDeleting] = useState(false), [pausing, setPausing] = useState(false);
   const load = useCallback(async () => { try { setReport(await rpc.call("uxReport", {})); setError(null); } catch { setError("Could not read the UX recording."); } }, [rpc]);
@@ -59,6 +60,7 @@ export function UxPageView() {
   useRealtime("ux-changed", load);
   async function control(action: "start" | "pause" | "clear") { setBusy(true); try { await rpc.call("uxControl", { action }); setDeleting(false); setPausing(false); await load(); } catch { setError("Could not change the recording. Try again."); } finally { setBusy(false); } }
   return <div data-c247-ux-private="" className="h-full overflow-y-auto p-5"><div className="mx-auto max-w-4xl space-y-5">
+    {back}
     <h1 className="text-xl font-medium">UX recording</h1><p className="text-sm text-muted-foreground">Local interaction events from 247C and its thread controls. No chat text, field values, keystrokes, screenshots or model calls. Only feedback you submit includes text. Recording continues until you pause it, including after plugin updates and BB restarts. Raw events expire within 7 days or rotate at 16 MB. Daily counts are retained for 90 days. Recording runs while BB is open; it does not observe other apps.</p>
     <div className="flex flex-wrap items-center gap-2"><strong>{report?.state.status === "unavailable" ? "Storage unavailable · retrying" : report?.state.enabled ? "Recording" : report?.state.status === "expired" ? "Previous study expired" : "Paused"}</strong>{report?.state.enabled && <span className="text-xs">{report.state.endsAt ? `Stops ${new Date(report.state.endsAt).toLocaleString()}` : "Until you pause"}</span>}<Button disabled={busy || !report?.state.storageAvailable} onClick={() => report?.state.enabled ? setPausing(true) : void control("start")}>{report?.state.enabled ? "Pause recording" : "Start continuous recording"}</Button><Button variant="outline" onClick={() => void load()}>Refresh report</Button><Button variant="ghost" onClick={() => setDeleting(true)}>Delete recording</Button></div>
     {report?.state.enabled && <UxFeedback />}

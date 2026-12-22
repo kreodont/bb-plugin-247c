@@ -215,6 +215,41 @@ it("records a stale review conflict and never forces it over newer task edits", 
   expect(s.f.repo.kernel.getTask(s.task.id).status).toBe("waiting");
   expect(s.days.taskItem(s.task.id, s.date)?.reportedMinutes).toBe(50);
 });
+it("names the task behind a stopped chat and stops reporting it once dismissed", async () => {
+  const s = await setup(), { task, session } = await chat(s);
+  await s.f.idle(session.workerThreadId!, "Here is the draft.");
+  s.f.repo.saveSession({ ...s.f.repo.session(session.id), status: "blocked", error: "The work chat was archived or deleted. The saved conversation is preserved.", automation: { state: "needs_input" } });
+  await s.auto.tick();
+  expect(s.auto.state().errors).toEqual([expect.objectContaining({ id: session.id, taskId: task.id, title: task.title, closed: false, retryable: false, dismissible: true })]);
+  // The task can close in the meantime. The problem then belongs to a closed task.
+  s.f.repo.status(task.id, "done", s.f.repo.kernel.getTask(task.id).revision);
+  expect(s.auto.state().errors[0]).toMatchObject({ closed: true });
+  const before = s.f.repo.session(session.id), dossier = s.f.repo.kernel.getDossier(task.id);
+  expect(s.auto.dismiss(session.id).errors).toEqual([]);
+  await s.auto.tick(); await s.auto.tick();
+  expect(s.auto.state()).toMatchObject({ errors: [], sessions: [] });
+  // Only the report is gone: the session, its conversation and the task remain.
+  expect(s.f.repo.session(session.id)).toMatchObject({ status: "blocked", error: before.error, workerThreadId: before.workerThreadId });
+  expect(s.f.repo.kernel.getDossier(task.id)).toEqual(dossier);
+  expect(() => s.auto.dismiss(session.id)).toThrow(/Only a stopped session/);
+});
+it("keeps a failed review retryable and refuses to dismiss a pending decision", async () => {
+  const s = await reviewed(); s.f.repo.status(s.task.id, "waiting", s.task.revision);
+  await s.auto.tick();
+  const [conflict] = s.auto.state().errors;
+  expect(conflict).toMatchObject({ taskId: s.task.id, title: s.task.title, retryable: true, dismissible: false });
+  expect(() => s.auto.dismiss(conflict.id)).toThrow(/Decide pending proposals/);
+  expect(s.auto.state().errors).toHaveLength(1);
+});
+it("dismisses an undelivered chat update without losing its record", async () => {
+  const s = await setup(), candidate = await source(s);
+  await s.auto.tick();
+  const applied = s.store.candidate(candidate.id);
+  s.f.repo.db.prepare("UPDATE source_sync_candidates SET value_json=? WHERE id=?").run(JSON.stringify({ ...applied, chatDelivery: { ...applied.chatDelivery!, state: "uncertain", error: "Delivery could not be confirmed." } }), candidate.id);
+  expect(s.auto.state().errors).toEqual([expect.objectContaining({ id: `delivery:${candidate.id}`, taskId: applied.resultTaskId, retryable: false, dismissible: true })]);
+  expect(s.auto.dismiss(`delivery:${candidate.id}`).errors).toEqual([]);
+  expect(s.store.candidate(candidate.id).chatDelivery).toMatchObject({ state: "uncertain", error: "Delivery could not be confirmed." });
+});
 it("holds accepted source updates for a paused task until an explicit manual continuation", async () => {
   const s = await reviewed(true); await s.auto.tick();
   const candidate = await source(s, s.task.id); await s.auto.tick(); await s.chats.flush();

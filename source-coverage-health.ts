@@ -22,7 +22,7 @@ export function coverageHealth(base: UpdaterHealthState): UpdaterHealthState | n
   const stale = rows.some(row => Date.parse(row.collectedAt) - Date.parse(row.fullyCheckedThrough ?? row.since) >= 24 * 60 * 60_000);
   return { ...base, alert: true, status: stale ? "attention" : "partial",
     title: stale ? "Source collection has gaps older than 24 hours" : "Source collection is incomplete",
-    detail: `${coverageDetail(rows, base.timeZone)}\nSome work may be missing from Proposals. Open Updates for collection gaps. A successful analysis does not resolve unread source records.`,
+    detail: `${coverageDetail(rows, base.timeZone)}\nSome work may be missing from Tasks. Open Sources for collection gaps. A successful analysis does not resolve unread source records.`,
     // Analysis successes must neither dismiss nor repeatedly reopen this incident.
     incidentId: `coverage/${stale ? "stale" : "partial"}/${rows.map(row => `${row.source}:${row.fullyCheckedThrough ?? row.since}`).sort().join("/")}` };
 }

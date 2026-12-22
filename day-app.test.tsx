@@ -24,6 +24,12 @@ async function setup() {
   return { f, task, days, item, mount };
 }
 
+// A row shows the reported time. Planning, chat and history open with Details.
+async function openDetails(slot: RenderedSlot, title: string) {
+  const row = within(await slot.findByRole("article", { name: `Day entry: ${title}` }));
+  fireEvent.click(row.getByRole("button", { name: "Details", expanded: false }));
+  return row;
+}
 const plannerRun = { id: "run_plan", status: "running" as const, startedAt: Date.now(), finishedAt: null, error: null, skipReason: null };
 const plannerState = { configured: true, today: localDay(), name: "Work planner", scheduled: true, nextRunAt: Date.now() + 60000, run: null };
 
@@ -51,7 +57,7 @@ it("always sorts tasks and meetings by reported, ignoring old browser preference
   const before = days.day(item.date);
   window.localStorage.setItem(DAY_SORT_KEY, "planned-desc");
   const slot = mount(`day/${item.date}`);
-  await slot.findByText("Reported: longest first");
+  await slot.findByRole("article", { name: "Day entry: Long task" });
   const expected = ["Day entry: Long task", "Day entry: Work meeting", `Day entry: ${task.title}`];
   expect(slot.getAllByRole("article").map(row => row.getAttribute("aria-label"))).toEqual(expected);
   expect(slot.queryByRole("combobox", { name: "Sort day tasks" })).toBeNull();
@@ -61,7 +67,7 @@ it("always sorts tasks and meetings by reported, ignoring old browser preference
   expect(slot.inspection.rpcCalls.some(call => ["dayReorder", "dayEdit"].includes(call.method))).toBe(false);
   slot.lifecycle.unmount();
   const reopened = mount(`day/${item.date}`);
-  await reopened.findByText("Reported: longest first");
+  await reopened.findByRole("article", { name: "Day entry: Long task" });
   expect(reopened.getAllByRole("article").map(row => row.getAttribute("aria-label"))).toEqual(expected);
 });
 
@@ -99,6 +105,7 @@ it.each([false, true])("saves day edits before opening a task chat (existing ses
   const edit = vi.fn(async input => { if (edit.mock.calls.length === 1) await gate; return days.edit(input); });
   const slot = mount(`day/${item.date}/thread/thr_origin`, { dayEdit: edit });
   const input = await slot.findByLabelText(`Reported: ${task.title}`);
+  await openDetails(slot, task.title);
   fireEvent.change(input, { target: { value: "10m" } });
   const chat = slot.getByRole("button", { name: existing ? "Open chat" : "New chat" });
   fireEvent.click(chat); fireEvent.click(chat);
@@ -117,6 +124,7 @@ it("keeps conflicting time visible instead of leaving Day for a new chat", async
   const { task, days, item, mount } = await setup();
   const slot = mount(`day/${item.date}`);
   const input = await slot.findByLabelText(`Reported: ${task.title}`) as HTMLInputElement;
+  await openDetails(slot, task.title);
   fireEvent.change(input, { target: { value: "1h" } });
   days.edit({ id: item.id, revision: item.revision, reportedMinutes: 10, requestId: randomUUID() });
   fireEvent.click(slot.getByRole("button", { name: "New chat" }));
@@ -130,7 +138,8 @@ it("keeps conflicting time visible instead of leaving Day for a new chat", async
 it("opens a chat created in another window after the day was loaded", async () => {
   const { f, task, item, mount } = await setup();
   const slot = mount(`day/${item.date}`);
-  const button = await slot.findByRole("button", { name: "New chat" });
+  await openDetails(slot, task.title);
+  const button = slot.getByRole("button", { name: "New chat" });
   const session = await f.start(task.id, task.revision);
   fireEvent.click(button);
   await waitFor(() => expect(JSON.stringify(slot.inspection.navigateCalls)).toContain(session.workerThreadId));
@@ -150,7 +159,8 @@ it("saves day edits before one launch and refreshes saved entries when the run f
     return new Promise<typeof plannerRun>(resolve => { finishLaunch = resolve; });
   });
   const slot = mount(`day/${date}`, { dayPlannerState: () => state, dayPlannerStart: start });
-  fireEvent.change(await slot.findByLabelText(`Planned: ${task.title}`), { target: { value: "15m" } });
+  await openDetails(slot, task.title);
+  fireEvent.change(slot.getByLabelText(`Planned: ${task.title}`), { target: { value: "15m" } });
   fireEvent.click(slot.getByText("Day settings"));
   fireEvent.change(slot.getByLabelText("Available time"), { target: { value: "4h" } });
   const button = await slot.findByRole("button", { name: "Create day plan" });
@@ -196,7 +206,7 @@ it("disables launch for other dates and hides it when unconfigured or viewing a 
   expect(slot.getByText("Open Today to create a day plan.")).toBeTruthy(); slot.lifecycle.unmount();
   const plain = mount(`day/${localDay()}`); await plain.findByText("Day settings");
   expect(plain.queryByRole("button", { name: "Create day plan" })).toBeNull(); plain.lifecycle.unmount();
-  const report = mount(`report/day/${localDay()}`, { dayPlannerState: () => plannerState }); await report.findByRole("heading", { name: "Time report" });
+  const report = mount(`report/week/${localDay()}`, { dayPlannerState: () => plannerState }); await report.findByRole("heading", { name: /^Week of/ });
   expect(report.queryByRole("button", { name: "Create day plan" })).toBeNull();
 });
 
@@ -204,12 +214,12 @@ it("shows measured actual, flags estimates in reports, and lets the user confirm
   const { task, days, item, mount } = await setup();
   days.reconcileActual([{ taskId: task.id, date: item.date, minutes: 10 }]);
   days.estimate({ id: item.id, revision: days.get(item.id).revision, reportedMinutes: 20, reason: "Review the implementation and verify the results.", requestId: randomUUID() }, "agent-time:test");
-  const report = mount(`report/day/${item.date}`);
-  expect(await report.findByText(/Reported time includes 1 automatic estimate/)).toBeTruthy();
-  expect(report.getByRole("columnheader", { name: "Actual" })).toBeTruthy();
-  expect(report.getByText("includes estimate")).toBeTruthy(); report.lifecycle.unmount();
+  const report = mount(`report/week/${item.date}`);
+  expect(await report.findByText(/One value is an estimate/)).toBeTruthy();
+  expect(report.getByRole("button", { name: /10 Sept.*20m \(estimate\)/ })).toBeTruthy(); report.lifecycle.unmount();
   const slot = mount(`day/${item.date}`);
-  const actual = await slot.findByLabelText(`Actual: ${task.title}`);
+  await openDetails(slot, task.title);
+  const actual = slot.getByLabelText(`Actual: ${task.title}`);
   expect(actual.textContent).toBe("10m"); expect(actual.tagName).toBe("OUTPUT");
   fireEvent.click(slot.getByRole("button", { name: "Confirm reported" }));
   await waitFor(() => expect(days.get(item.id)).toMatchObject({ actualMinutes: 10, reportedMinutes: 20, reportedMode: "manual", reportedLocked: true }));
@@ -268,7 +278,7 @@ it("adds an unplanned task only on Log time and preserves the origin when browsi
   expect(days.taskItem(task.id, date)).toMatchObject({ plannedMinutes: 0, reportedMinutes: null });
   dossier.lifecycle.unmount();
   const day = mount(path); await day.findByLabelText(`Reported: ${task.title}`);
-  fireEvent.click(day.getByRole("button", { name: "Next day" }));
+  fireEvent.click(day.getByRole("button", { name: /^Saturday,? 12 September/ }));
   await waitFor(() => expect(JSON.stringify(day.inspection.navigateCalls)).toContain(`day/2026-09-12/task/${task.id}/thread/${threadId}`));
   expect(days.taskItem(task.id, "2026-09-12")).toBeNull();
   fireEvent.click(day.getByRole("button", { name: task.title }));
@@ -277,7 +287,7 @@ it("adds an unplanned task only on Log time and preserves the origin when browsi
   day.lifecycle.unmount();
   const returned = mount(taskPath);
   expect((await returned.findByLabelText("Schedule task for a date") as HTMLInputElement).value).toBe(date);
-  fireEvent.click(returned.getByRole("button", { name: "Back to day plan" }));
+  fireEvent.click(returned.getByRole("button", { name: "Back to time" }));
   expect(JSON.stringify(returned.inspection.navigateCalls)).toContain(path);
   fireEvent.click(returned.getByRole("button", { name: "Return to thread" }));
   await waitFor(() => expect(JSON.stringify(returned.inspection.navigateCalls)).toContain(threadId));
@@ -309,31 +319,27 @@ it("requests a new AI estimate without manufacturing a value or offering to conf
   expect(days.report({ date: item.date, period: "day" }).totals.estimatedReported).toBe(0);
 });
 
-it.each(["Back", "Forward"] as const)("saves time and day settings before %s traverses history", async direction => {
-  vi.stubGlobal("navigation", Object.assign(new EventTarget(), { canGoBack: true, canGoForward: true }));
+it("saves time and day settings before leaving for another page", async () => {
   const { task, days, item, mount } = await setup(); const slot = mount("day/2026-09-10");
-  const traverse = vi.spyOn(window.history, direction === "Back" ? "back" : "forward").mockImplementation(() => {
-    expect(days.get(item.id)).toMatchObject({ plannedMinutes: 15, reportedMinutes: 30 });
-    expect(days.config("2026-09-10").capacityMinutes).toBe(300);
-  });
-  fireEvent.change(await slot.findByLabelText(`Planned: ${task.title}`), { target: { value: "15m" } });
+  await openDetails(slot, task.title);
+  fireEvent.change(slot.getByLabelText(`Planned: ${task.title}`), { target: { value: "15m" } });
   fireEvent.change(slot.getByLabelText(`Reported: ${task.title}`), { target: { value: "30m" } });
   fireEvent.click(slot.getByText("Day settings"));
   fireEvent.change(slot.getByLabelText("Available time"), { target: { value: "5h" } });
-  fireEvent.click(slot.getByRole("button", { name: direction }));
-  await waitFor(() => expect(traverse).toHaveBeenCalledOnce());
+  fireEvent.click(slot.getByRole("button", { name: "Tasks" }));
+  await waitFor(() => expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "tasks" } }]));
+  expect(days.get(item.id)).toMatchObject({ plannedMinutes: 15, reportedMinutes: 30 });
+  expect(days.config("2026-09-10").capacityMinutes).toBe(300);
 });
 
-it("keeps a conflicting time edit on the page when Back is clicked", async () => {
-  vi.stubGlobal("navigation", Object.assign(new EventTarget(), { canGoBack: true, canGoForward: true }));
-  const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+it("keeps a conflicting time edit on the page when leaving it", async () => {
   const { task, days, item, mount } = await setup(); const slot = mount("day/2026-09-10");
   fireEvent.change(await slot.findByLabelText(`Reported: ${task.title}`), { target: { value: "3h" } });
   days.edit({ id: item.id, revision: item.revision, reportedMinutes: 20, requestId: randomUUID() });
   await slot.behavior.emitRealtime("desk-changed", {});
-  fireEvent.click(slot.getByRole("button", { name: "Back" }));
+  fireEvent.click(slot.getByRole("button", { name: "Tasks" }));
   await slot.findByRole("alert");
-  expect(back).not.toHaveBeenCalled();
+  expect(slot.inspection.navigateCalls).toHaveLength(0);
   expect(days.get(item.id).reportedMinutes).toBe(20);
   expect((slot.getByLabelText(`Reported: ${task.title}`) as HTMLInputElement).value).toBe("3h");
 });
@@ -341,7 +347,8 @@ it("keeps a conflicting time edit on the page when Back is clicked", async () =>
 it("saves 10 minutes planned and 3 hours reported before opening a task and returning to the same day", async () => {
   const { f, task, days, item, mount } = await setup(); const original = f.repo.detail(task.id);
   const slot = mount("day/2026-09-10");
-  fireEvent.change(await slot.findByLabelText(`Planned: ${task.title}`), { target: { value: "10m" } });
+  await openDetails(slot, task.title);
+  fireEvent.change(slot.getByLabelText(`Planned: ${task.title}`), { target: { value: "10m" } });
   fireEvent.change(slot.getByLabelText(`Reported: ${task.title}`), { target: { value: "3h" } });
   fireEvent.click(slot.getByRole("button", { name: task.title }));
   await waitFor(() => expect(JSON.stringify(slot.inspection.navigateCalls)).toContain(`${task.id}/from/day/2026-09-10`));
@@ -349,12 +356,14 @@ it("saves 10 minutes planned and 3 hours reported before opening a task and retu
   slot.lifecycle.unmount();
   const dossier = mount(`${task.id}/from/day/2026-09-10`);
   await dossier.findByRole("heading", { name: task.title });
-  expect(await dossier.findByText("Planned: 10m · Actual: 0m · Reported: 3h")).toBeTruthy();
-  fireEvent.click(dossier.getByRole("button", { name: "Back to day plan" }));
+  const time = within(dossier.getByRole("region", { name: "Task time" }));
+  await waitFor(() => expect(time.getByText("3h reported")).toBeTruthy());
+  expect(time.getByText("Planned 10m · agents 0m")).toBeTruthy();
+  fireEvent.click(dossier.getByRole("button", { name: "Back to time" }));
   expect(JSON.stringify(dossier.inspection.navigateCalls)).toContain("day/2026-09-10");
   dossier.lifecycle.unmount(); const returned = mount("day/2026-09-10");
   expect((await returned.findByLabelText(`Reported: ${task.title}`) as HTMLInputElement).value).toBe("3h");
-  expect((returned.getByLabelText("Plan date") as HTMLInputElement).value).toBe("2026-09-10");
+  expect((returned.getByLabelText("Go to date") as HTMLInputElement).value).toBe("2026-09-10");
 });
 
 it("keeps a conflicting draft, blocks navigation, and applies it only after the explicit overwrite action", async () => {
@@ -376,7 +385,7 @@ it("lets a validation error be corrected and flushes day parameters when the dat
   fireEvent.change(slot.getByLabelText("Available time"), { target: { value: "-2" } });
   fireEvent.blur(slot.getByLabelText("Available time")); await slot.findByRole("alert");
   fireEvent.change(slot.getByLabelText("Available time"), { target: { value: "5h" } });
-  fireEvent.click(slot.getByRole("button", { name: "Next day" }));
+  fireEvent.click(slot.getByRole("button", { name: /^Friday,? 11 September/ }));
   await waitFor(() => expect(JSON.stringify(slot.inspection.navigateCalls)).toContain("day/2026-09-11"));
   expect(days.config("2026-09-10").capacityMinutes).toBe(300);
 });
@@ -385,11 +394,10 @@ it("overrides a meeting manually, preserves it through calendar changes and rest
   const { days, mount } = await setup();
   const event = normalizeCalendarEvent({ id: "meeting", summary: "Work meeting", start: { dateTime: "2026-09-10T08:00:00Z" }, end: { dateTime: "2026-09-10T08:30:00Z" } })!;
   days.mergeCalendar([event]); const id = days.calendarItems()[0].id;
-  const slot = mount("day/2026-09-10"); const row = within(await slot.findByRole("article", { name: "Day entry: Work meeting" }));
+  const slot = mount("day/2026-09-10"); const row = await openDetails(slot, "Work meeting");
   expect(row.queryByRole("button", { name: /^(New|Open) chat$/ })).toBeNull();
   fireEvent.change(row.getByLabelText("Planned: Work meeting"), { target: { value: "45m" } });
   fireEvent.change(row.getByLabelText("Reported: Work meeting"), { target: { value: "20m" } });
-  fireEvent.click(row.getByRole("button", { name: "Details" }));
   fireEvent.click(row.getByRole("button", { name: "Did not attend" }));
   await waitFor(() => expect(days.get(id)).toMatchObject({ plannedMinutes: 45, reportedMinutes: 0, reportedMode: "manual" }));
   await waitFor(() => expect(row.queryByText("Saving…")).toBeNull());
@@ -407,7 +415,7 @@ it("opens report task titles with the report return route and day entries for co
   const report = mount("report/week/2026-09-10");
   fireEvent.click(await report.findByRole("button", { name: task.title }));
   await waitFor(() => expect(JSON.stringify(report.inspection.navigateCalls)).toContain(`${task.id}/from/report/week/2026-09-10`));
-  fireEvent.click(report.getByRole("button", { name: /10 Sept.*reported 3h/ }));
+  fireEvent.click(report.getByRole("button", { name: /10 Sept · 3h/ }));
   await waitFor(() => expect(JSON.stringify(report.inspection.navigateCalls)).toContain('"day/2026-09-10"'));
 });
 
@@ -451,12 +459,13 @@ it("saves edits typed during a request before allowing navigation", async () => 
   const edit = vi.fn(async input => { if (edit.mock.calls.length === 1) await gate; return days.edit(input); });
   const slot = mount(`day/${item.date}`, { dayEdit: edit });
   const input = await slot.findByLabelText(`Reported: ${task.title}`) as HTMLInputElement;
+  await openDetails(slot, task.title);
   input.focus(); fireEvent.change(input, { target: { value: "10m" } });
   await waitFor(() => expect(edit).toHaveBeenCalledOnce(), { timeout: 3000 });
   expect(input.disabled).toBe(false); expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: "35m" } });
   fireEvent.change(slot.getByLabelText(`Planned: ${task.title}`), { target: { value: "1h" } });
-  fireEvent.click(slot.getByRole("button", { name: "Next day" }));
+  fireEvent.click(slot.getByRole("button", { name: /^Friday,? 11 September/ }));
   expect(slot.inspection.navigateCalls).toHaveLength(0);
   await act(async () => { release(); });
   await waitFor(() => expect(slot.inspection.navigateCalls.length).toBeGreaterThan(0));
@@ -487,7 +496,9 @@ it("retains a failed autosave and retries an uncertain result with the same requ
 
 it("keeps invalid time visible and autosaves its correction", async () => {
   const { task, days, item, mount } = await setup();
-  const slot = mount(`day/${item.date}`), input = await slot.findByLabelText(`Planned: ${task.title}`) as HTMLInputElement;
+  const slot = mount(`day/${item.date}`);
+  await openDetails(slot, task.title);
+  const input = slot.getByLabelText(`Planned: ${task.title}`) as HTMLInputElement;
   fireEvent.change(input, { target: { value: "-5" } }); fireEvent.blur(input);
   await slot.findByRole("alert"); expect(input.value).toBe("-5");
   expect(days.get(item.id).plannedMinutes).toBeNull();
@@ -530,6 +541,7 @@ it("queues a completion click while the time field is saving", async () => {
   const edit = vi.fn(async input => { if (edit.mock.calls.length === 1) await gate; return days.edit(input); });
   const slot = mount(`day/${item.date}`, { dayEdit: edit });
   const input = await slot.findByLabelText(`Reported: ${task.title}`);
+  await openDetails(slot, task.title);
   fireEvent.change(input, { target: { value: "30m" } }); fireEvent.blur(input);
   await waitFor(() => expect(edit).toHaveBeenCalledOnce());
   const checkbox = slot.getByLabelText(`Step completed: ${task.title}`) as HTMLInputElement;
@@ -542,13 +554,14 @@ it("hides removed entries immediately and after reopening, with optional restora
   const { task, days, item, mount } = await setup();
   days.edit({ id: item.id, revision: item.revision, plannedMinutes: 60, reportedMinutes: 30, requestId: randomUUID() });
   const slot = mount(`day/${item.date}`);
-  fireEvent.click(await slot.findByRole("button", { name: "Remove from day" }));
+  await openDetails(slot, task.title);
+  fireEvent.click(slot.getByRole("button", { name: "Remove from day" }));
   await waitFor(() => expect(slot.queryByRole("article", { name: `Day entry: ${task.title}` })).toBeNull());
   expect(slot.queryByRole("button", { name: "Restore to day" })).toBeNull();
-  expect(slot.getByText("The plan is empty. Add tasks or check the calendar.")).toBeTruthy();
+  expect(slot.getByText("Nothing recorded for this day.")).toBeTruthy();
   expect(days.get(item.id)).toMatchObject({ removed: true, reportedMinutes: 30 });
   expect(days.day(item.date).totals).toMatchObject({ plannedMinutes: 0, reportedMinutes: 0 });
-  expect(slot.getByText("Reported time").parentElement?.textContent).toBe("Reported time0m");
+  await waitFor(() => expect(slot.getByText("reported").textContent).toBe("0m reported"));
   slot.lifecycle.unmount();
   const reopened = mount(`day/${item.date}`);
   const toggle = await reopened.findByRole("checkbox", { name: "Show removed (1)" });
@@ -558,7 +571,7 @@ it("hides removed entries immediately and after reopening, with optional restora
   await waitFor(() => expect(days.get(item.id).removed).toBe(false));
   expect(await reopened.findByRole("article", { name: `Day entry: ${task.title}` })).toBeTruthy();
   expect(days.day(item.date).totals).toMatchObject({ plannedMinutes: 60, reportedMinutes: 30 });
-  await waitFor(() => expect(reopened.getByText("Reported time").parentElement?.textContent).toBe("Reported time30m"));
+  await waitFor(() => expect(reopened.getByText("reported").textContent).toBe("30m reported"));
 });
 
 it("shows waiting status in Day and saves time before opening its chat", async () => {
@@ -566,7 +579,8 @@ it("shows waiting status in Day and saves time before opening its chat", async (
   await f.harness.behavior.setSettings({ workProvider: "claude-work", workModel: "claude-opus-5[1m]" });
   f.repo.status(task.id, "waiting", task.revision);
   const slot = mount(`day/${item.date}`);
-  await slot.findByText("Waiting for response · 0 days");
+  await openDetails(slot, task.title);
+  await slot.findByText("Waiting for response · today");
   const input = await slot.findByLabelText(`Reported: ${task.title}`);
   fireEvent.change(input, { target: { value: "40m" } });
   fireEvent.click(slot.getByRole("button", { name: "New chat" }));
@@ -580,7 +594,8 @@ it("autosaves an English work summary without changing minutes and retains it af
   const { task, days, item, mount } = await setup();
   days.edit({ id: item.id, revision: item.revision, reportedMinutes: 45, requestId: randomUUID() });
   const slot = mount(`day/${item.date}`);
-  const input = await slot.findByLabelText(`Work summary: ${task.title}`);
+  await openDetails(slot, task.title);
+  const input = slot.getByLabelText(`Work summary: ${task.title}`);
   fireEvent.change(input, { target: { value: "Reviewed the mapping and checked three examples." } });
   fireEvent.blur(input);
   await waitFor(() => expect(days.get(item.id)).toMatchObject({ reportedMinutes: 45, reportedWorkSummary: "Reviewed the mapping and checked three examples." }));
@@ -589,7 +604,9 @@ it("autosaves an English work summary without changing minutes and retains it af
   await waitFor(() => expect(days.get(item.id).reportedMinutes).toBe(30));
   slot.lifecycle.unmount();
   const reopened = mount(`day/${item.date}`);
-  expect((await reopened.findByLabelText(`Work summary: ${task.title}`) as HTMLTextAreaElement).value).toBe("Reviewed the mapping and checked three examples.");
+  await reopened.findByText("Reviewed the mapping and checked three examples.");
+  await openDetails(reopened, task.title);
+  expect((reopened.getByLabelText(`Work summary: ${task.title}`) as HTMLTextAreaElement).value).toBe("Reviewed the mapping and checked three examples.");
 });
 
 it("shows a calendar summary without claiming meeting outcomes and preserves a manual correction", async () => {
@@ -597,11 +614,52 @@ it("shows a calendar summary without claiming meeting outcomes and preserves a m
   days.mergeCalendar([{ key: "summary-meeting", calendarId: "work", eventId: "summary", occurrenceId: null,
     title: "Finance review", startAt: `${item.date}T09:00:00Z`, endAt: `${item.date}T09:30:00Z`, url: null, status: "confirmed" }]);
   const slot = mount(`day/${item.date}`);
-  const input = await slot.findByLabelText("Work summary: Finance review") as HTMLTextAreaElement;
+  await openDetails(slot, "Finance review");
+  const input = slot.getByLabelText("Work summary: Finance review") as HTMLTextAreaElement;
   expect(input.value).toBe("Meeting: Finance review.");
   const meeting = days.calendarItems()[0];
   expect(meeting.reportedWorkSummary).toBeNull();
   fireEvent.change(input, { target: { value: "Reviewed invoice exceptions with Finance." } }); fireEvent.blur(input);
   await waitFor(() => expect(days.get(meeting.id).reportedWorkSummary).toBe("Reviewed invoice exceptions with Finance."));
   expect(days.get(meeting.id).reportedMinutes).toBe(30);
+});
+
+it("shows the week at a glance, opens any day and totals a repeated meeting once", async () => {
+  const { task, days, item, mount } = await setup();
+  days.edit({ id: item.id, revision: item.revision, reportedMinutes: 90, requestId: randomUUID() });
+  const meeting = (day: string) => normalizeCalendarEvent({ id: `standup-${day}`, summary: "Team standup", start: { dateTime: `${day}T08:00:00Z` }, end: { dateTime: `${day}T08:30:00Z` } })!;
+  days.mergeCalendar(["2026-09-08", "2026-09-10"].map(meeting));
+  const slot = mount(`day/${item.date}`);
+  const week = within(await slot.findByRole("group", { name: "Week" }));
+  expect(week.getAllByRole("button")).toHaveLength(8);
+  expect(week.getByRole("button", { current: "date" }).getAttribute("aria-label")).toMatch(/^Thursday,? 10 September: 2h$/);
+  expect(week.getByRole("button", { name: /^Tuesday,? 8 September: 30m$/ })).toBeTruthy();
+  fireEvent.click(week.getByRole("button", { name: "Whole week: 2h 30m" }));
+  await waitFor(() => expect(JSON.stringify(slot.inspection.navigateCalls)).toContain("report/week/2026-09-10"));
+  slot.lifecycle.unmount();
+  const report = mount("report/week/2026-09-10");
+  const rows = within(await report.findByRole("list", { name: "Week by task" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain(task.title); expect(rows[0].textContent).toContain("1h 30m");
+  expect(rows[1].textContent).toBe("Team standup8 Sept · 30m10 Sept · 30m1h");
+  // The strip follows an edit without waiting for the page to be opened again.
+  const day = mount(`day/${item.date}`);
+  const input = await day.findByLabelText(`Reported: ${task.title}`);
+  fireEvent.change(input, { target: { value: "3h" } }); fireEvent.blur(input);
+  await waitFor(() => expect(day.getByRole("button", { current: "date" }).getAttribute("aria-label")).toMatch(/: 3h 30m$/));
+});
+
+it("adds a task to the day by typing part of its name", async () => {
+  const { f, task, days, item, mount } = await setup();
+  const other = f.repo.create({ title: "Prepare the export", description: "", requestId: randomUUID() });
+  const slot = mount(`day/${item.date}`);
+  const field = await slot.findByRole("textbox", { name: "Add a task to this day" });
+  fireEvent.change(field, { target: { value: "export prep" } });
+  const matches = within(await slot.findByRole("list", { name: "Matching tasks" }));
+  fireEvent.click(matches.getByRole("button", { name: /Prepare the export/ }));
+  await waitFor(() => expect(days.taskItem(other.id, item.date)).not.toBeNull());
+  expect((field as HTMLInputElement).value).toBe("");
+  // A task that is already in the day is not offered twice.
+  fireEvent.change(field, { target: { value: task.title } });
+  await slot.findByText("No matching tasks.");
 });

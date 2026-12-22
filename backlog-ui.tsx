@@ -6,6 +6,7 @@ import type { backlogRpcContract } from "./backlog-contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Input } from "./components/ui/input.js";
 import { Icon } from "./components/ui/icon.js";
+import { BackLink } from "./desk-ui.js";
 import { sourceHref } from "./task-sources.js";
 
 type State = z.infer<typeof backlogRpcContract.backlogState.output>;
@@ -63,8 +64,9 @@ export function BacklogPage({ renderProposal }: { renderProposal: Review }) {
   let proposal = detail?.dossier.proposals.find(p => p.id === detail.proposalId);
   const seen = new Set<string>();
   while (proposal?.partReview?.remainingId && !seen.has(proposal.id)) { seen.add(proposal.id); proposal = detail?.dossier.proposals.find(p => p.id === proposal!.partReview!.remainingId) ?? proposal; }
-  return <div className="h-full overflow-y-auto"><div className="mx-auto max-w-6xl space-y-5 p-6">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-medium">Backlog</h1><p className="mt-1 text-sm text-muted-foreground">Review what is still needed, what is waiting, and what can be closed.</p></div>
+  return <div className="h-full overflow-y-auto"><div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
+    <BackLink onClick={() => navigate.toPluginPanel("desk", { subPath: "system" })}>System</BackLink>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-xl font-medium">Backlog review</h1><p className="mt-1 text-sm text-muted-foreground">Review what is still needed, what is waiting, and what can be closed.</p></div>
       <Button disabled={busy || running || !data?.configured || !picked.length} onClick={() => void start()}><Icon name="Search" />Review selected · {picked.length}</Button></div>
     {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">{error}<Button size="sm" variant="ghost" onClick={() => { setError(null); void refresh(); }}>Refresh</Button></div>}
     {data && <p className="text-xs text-muted-foreground">{data.configured ? `Corporate account: ${data.providerId} · ${data.model}. Changes stay pending until you accept them.` : "Configure the corporate Backlog provider and model in 247C settings before starting."}</p>}

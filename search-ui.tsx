@@ -1,24 +1,33 @@
-import { openSearchMessage } from "./search-navigation.js";
-import { toast } from "sonner";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
-import type { rpcContract } from "./contracts.js";
-import type { SearchInput, SearchResult } from "./search-contracts.js";
+import type { KnowledgeEntry, rpcContract } from "./contracts.js";
+import type { SearchHit, SearchResult } from "./search-contracts.js";
+import { openSearchMessage } from "./search-navigation.js";
+import { firstMatch } from "./search-words.js";
 import { Button } from "./components/ui/button.js";
-import { Input } from "./components/ui/input.js";
 import { Icon } from "./components/ui/icon.js";
+import { ErrorNotice, Row, Section, useTaskChat } from "./desk-ui.js";
 import { withThread } from "./desk-routes.js";
+import { isLiveTask, taskStatusNames, type TaskStatus } from "./task-status.js";
 
 // Keep a return-to-search draft in this window only, never in routes, telemetry,
 // browser storage, settings, exports or the repository.
 let draft = "";
-let savedScope: SearchInput["scope"] = "all", savedStatus: SearchInput["status"] = "all";
-const searchListeners = new Set<(target: HTMLElement) => void>();
+const listeners = new Set<(target: HTMLElement) => void>();
+export const recallSearch = () => draft;
+export function rememberSearch(query: string) { draft = query.slice(0, 300); }
+/** Hand a query to the panel, for example text selected in a chat. A target
+ * names a page that is already open; other split panes keep their own search. */
 export function prepareSearch(query?: string, target?: HTMLElement) {
-  if (query !== undefined) draft = query.slice(0, 300);
-  savedScope = "all"; savedStatus = "all";
-  if (target) for (const listener of searchListeners) listener(target);
+  if (query !== undefined) rememberSearch(query);
+  if (target) for (const listener of listeners) listener(target);
 }
+export function onPrepareSearch(listener: (target: HTMLElement) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function SearchHighlight({ text }: { text: string }) {
   return <>{text.split("\u0001").map((part, i) => {
     if (i === 0) return part;
@@ -27,68 +36,104 @@ export function SearchHighlight({ text }: { text: string }) {
   })}</>;
 }
 
-export function SearchPage({ threadId }: { threadId?: string }) {
-  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
-  const [query, setQuery] = useState(draft), [scope, setScope] = useState(savedScope), [status, setStatus] = useState(savedStatus);
-  const [offset, setOffset] = useState(0), [data, setData] = useState<SearchResult | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  const generation = useRef(0), mounted = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
-  const [focusRequest, setFocusRequest] = useState(0);
-  useEffect(() => { input.current?.focus(); input.current?.select(); }, [focusRequest]);
-  useEffect(() => {
-    const receive = (target?: HTMLElement) => {
-      if (target && !target.contains(input.current)) return;
-      setQuery(draft); setScope(savedScope); setStatus(savedStatus); setOffset(0);
-      setFocusRequest(value => value + 1);
-    };
-    searchListeners.add(receive);
-    receive();
-    return () => { searchListeners.delete(receive); };
-  }, []);
+/** Saved notes are long documents. Show the part that mentions the query. */
+export function noteExcerpt(body: string, query: string, size = 200) {
+  const text = body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").replace(/[#*_`>|]+/g, " ").replace(/\s+/g, " ").trim();
+  const start = Math.max(0, firstMatch(text, query) - Math.floor(size / 3));
+  return `${start ? "… " : ""}${text.slice(start, start + size).trim()}${start + size < text.length ? " …" : ""}`;
+}
+
+/** One entry per task. A task that matches by its own title or summary comes
+ * first, then tasks that only mention the words in a chat or an older record. */
+export function groupHits(tasks: SearchHit[], everything: SearchHit[]) {
+  const mentions = new Map<string, SearchHit[]>();
+  for (const hit of everything) if (hit.kind !== "task") mentions.set(hit.taskId, [...mentions.get(hit.taskId) ?? [], hit]);
+  const direct = new Set(tasks.map(hit => hit.taskId)), live = (hit: SearchHit) => Number(isLiveTask(hit.taskStatus));
+  return {
+    // Work in progress first, then closed tasks. Each part keeps its ranking.
+    tasks: [...tasks].sort((a, b) => live(b) - live(a)).map(hit => ({ hit, mentions: mentions.get(hit.taskId) ?? [] })),
+    mentioned: [...mentions].filter(([id]) => !direct.has(id)).map(([, hits]) => hits),
+  };
+}
+// The index keeps the task ID searchable at the start of its text.
+const withoutId = (snippet: string) => snippet.replace(/^[\u0001\u0002]?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[\u0001\u0002]?\s*/i, "");
+
+type Notes = { entries: KnowledgeEntry[]; total: number; nextOffset: number | null };
+type Found = { query: string; tasks: SearchResult; mentions: SearchResult; notes: Notes };
+const statusName = (status: string) => taskStatusNames[status as TaskStatus] ?? status;
+const day = (value: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(new Date(value));
+
+export function SearchResults({ query, threadId }: { query: string; threadId?: string }) {
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate(), chat = useTaskChat();
+  const [found, setFound] = useState<Found | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(true);
+  const generation = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     setBusy(true);
     try {
-      const result = await rpc.call("search", { query, scope, status, offset });
-      if (mounted.current && generation.current === version) { setData(result); setError(null); }
-    } catch { if (mounted.current && generation.current === version) { setData(null); setError("Could not search. Try again."); } }
-    finally { if (mounted.current && generation.current === version) setBusy(false); }
-  }, [rpc, query, scope, status, offset]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
+      const [tasks, mentions, notes] = await Promise.all([rpc.call("search", { query, scope: "tasks" }), rpc.call("search", { query, scope: "all" }), rpc.call("knowledge", { query, offset: 0 })]);
+      if (generation.current === version) { setFound({ query, tasks, mentions, notes }); setError(null); }
+    } catch { if (generation.current === version) setError("Could not search. Try again."); }
+    finally { if (generation.current === version) setBusy(false); }
+  }, [rpc, query]);
   useEffect(() => {
-    generation.current++; setData(null); setBusy(true);
+    // Keep earlier results on screen while typing. A new query replaces them.
     const timer = setTimeout(() => void refresh(), 200);
     return () => { clearTimeout(timer); generation.current++; };
   }, [refresh]);
   useRealtime("search-changed", refresh);
-  useEffect(() => { const timer = setInterval(() => { if (document.visibilityState !== "hidden") void refresh(); }, 10000); return () => clearInterval(timer); }, [refresh]);
-  const selectClass = "h-9 rounded-lg border border-input bg-background px-3 text-sm";
-  return <div className="h-full min-h-0 overflow-y-auto"><div className="mx-auto max-w-5xl space-y-4 p-4 md:p-5">
-    <div><h1 className="text-xl font-medium">Search</h1><p className="mt-1 text-sm text-muted-foreground">Tasks, dossier history and conversations, including closed tasks.</p></div>
-    <form onSubmit={event => { event.preventDefault(); void refresh(); }} className="flex flex-wrap items-center gap-2">
-      <div className="relative min-w-64 flex-1"><Icon name="Search" className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input ref={input} autoFocus className="pl-9" maxLength={300} type="search" aria-label="Search all tasks and conversations" placeholder='Words, "exact phrase" or BK-812' value={query} onChange={event => { draft = event.target.value; setQuery(draft); setOffset(0); }} /></div>
-      <select aria-label="Search in" className={selectClass} value={scope} onChange={event => { savedScope = event.target.value as SearchInput["scope"]; setScope(savedScope); setOffset(0); }}><option value="all">Everything</option><option value="tasks">Current tasks</option><option value="history">Dossier history</option><option value="messages">Conversations</option></select>
-      <select aria-label="Task status" className={selectClass} value={status} onChange={event => { savedStatus = event.target.value as SearchInput["status"]; setStatus(savedStatus); setOffset(0); }}><option value="all">All statuses</option><option value="unfinished">Unfinished</option><option value="closed">Closed</option></select>
-      <Button type="submit" variant="outline">Search</Button>
-    </form>
-    {error && <p role="alert" className="text-sm text-destructive">{error} <Button size="sm" variant="ghost" onClick={() => void refresh()}>Retry</Button></p>}
-    {data && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" aria-label="Search index status">
-      <span>{data.state.documents.toLocaleString()} indexed records · {data.state.indexedThreads}/{data.state.threads} chats checked</span>
-      {data.state.pending > 0 && <span role="status">Indexing continues in the background. More results may appear.</span>}
-      {data.state.unavailableThreads > 0 && <span role="status" className="text-amber-600">{data.state.unavailableThreads} {data.state.unavailableThreads === 1 ? "chat" : "chats"} could not be read. Any saved text remains searchable. <Button variant="ghost" size="sm" onClick={async () => { try { await rpc.call("searchRetry", {}); await refresh(); } catch { setError("Could not retry indexing. Try again."); } }}>Retry indexing</Button></span>}
+  async function more(kind: "tasks" | "mentions" | "notes") {
+    if (!found || busy) return;
+    const version = generation.current, offset = found[kind].nextOffset;
+    if (offset === null) return;
+    setBusy(true);
+    try {
+      if (kind === "notes") {
+        const next = await rpc.call("knowledge", { query: found.query, offset });
+        if (generation.current === version) setFound({ ...found, notes: { ...next, entries: [...found.notes.entries, ...next.entries] } });
+      } else {
+        const next = await rpc.call("search", { query: found.query, scope: kind === "tasks" ? "tasks" : "all", offset });
+        if (generation.current === version) setFound({ ...found, [kind]: { ...next, hits: [...found[kind].hits, ...next.hits] } });
+      }
+    } catch { if (generation.current === version) setError("Could not load more results. Try again."); }
+    finally { if (generation.current === version) setBusy(false); }
+  }
+  const openTask = (id: string) => navigate.toPluginPanel("desk", { subPath: withThread(id, threadId) });
+  function openHit(hit: SearchHit) {
+    if (hit.threadId && hit.sequence !== null) void openSearchMessage(hit.threadId, hit.sequence, navigate).catch((cause: Error) => toast.error(cause.message));
+    else if (hit.threadId) navigate.toThread(hit.threadId);
+    else openTask(hit.taskId);
+  }
+  const { tasks, mentioned } = groupHits(found?.tasks.hits ?? [], found?.mentions.hits ?? []), state = found?.mentions.state;
+  const nothing = found && !tasks.length && !mentioned.length && !found.notes.entries.length;
+  const incomplete = state && (state.pending > 0 || state.unavailableThreads > 0);
+  const moreButton = (kind: "tasks" | "mentions" | "notes") => found?.[kind].nextOffset != null && <li className="px-4 py-2"><Button size="sm" variant="ghost" disabled={busy} onClick={() => void more(kind)}>Show more</Button></li>;
+  return <div data-c247-results={found && !busy ? found.query : ""} className="h-full min-h-0 overflow-y-auto"><div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
+    <h1 className="sr-only">Search results</h1>
+    <ErrorNotice error={error} retry={() => void refresh()} />
+    <p role="status" className="sr-only">{busy ? "Searching…" : found ? `${found.tasks.total} tasks, ${found.mentions.total - found.tasks.total} mentions, ${found.notes.total} notes` : ""}</p>
+    {!found && !error && <p className="py-16 text-center text-sm text-muted-foreground">Searching…</p>}
+    {nothing && <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">Nothing found for “{found.query}”{incomplete ? " in the text indexed so far" : ""}. Try fewer words, or put an exact phrase in quotes.</p>}
+    {tasks.length > 0 && <Section title="Tasks" count={found!.tasks.total}>{tasks.map(({ hit, mentions }) => <Row key={hit.id} result label={hit.taskTitle} title={<SearchHighlight text={hit.titleMatch || hit.taskTitle} />} open={() => openTask(hit.taskId)}
+      line={hit.snippet && <p className="line-clamp-2"><SearchHighlight text={withoutId(hit.snippet)} /></p>} meta={statusName(hit.taskStatus)}
+      actions={<Button data-c247-ux-action="chat-open" size="sm" variant="ghost" aria-label="Open chat" aria-description={hit.taskTitle} disabled={Boolean(chat.openingTask)} onClick={() => void chat.openChat(hit.taskId, true)}><Icon name="MessageSquare" aria-hidden="true" />{chat.openingTask === hit.taskId ? "Opening…" : "Chat"}</Button>}>
+      {mentions.length > 0 && <Mentions hits={mentions} open={openHit} shown={0} />}</Row>)}{moreButton("tasks")}</Section>}
+    {mentioned.length > 0 && <Section title="Mentioned in">{mentioned.map(hits => <Row key={hits[0].taskId} result label={hits[0].taskTitle} title={hits[0].taskTitle} open={() => openTask(hits[0].taskId)} meta={statusName(hits[0].taskStatus)}><Mentions hits={hits} open={openHit} shown={2} /></Row>)}</Section>}
+    {found?.mentions.nextOffset != null && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void more("mentions")}>Show more mentions</Button>}
+    {found && found.notes.entries.length > 0 && <Section title="Notes" count={found.notes.total}>{found.notes.entries.map(entry => <Row key={entry.id} result label={entry.title} title={entry.title} open={() => navigate.toPluginPanel("desk", { subPath: withThread(`knowledge/${entry.id}`, threadId) })}
+      line={<p className="line-clamp-2">{noteExcerpt(entry.body, found.query)}</p>} />)}{moreButton("notes")}</Section>}
+    {incomplete && <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground">
+      {state.pending > 0 && <span role="status">Some chats are still being indexed. More results may appear.</span>}
+      {state.unavailableThreads > 0 && <span role="status">{state.unavailableThreads} {state.unavailableThreads === 1 ? "chat" : "chats"} could not be read. Any saved text remains searchable.</span>}
+      {state.unavailableThreads > 0 && <Button variant="ghost" size="sm" onClick={async () => { try { await rpc.call("searchRetry", {}); await refresh(); } catch { setError("Could not retry indexing. Try again."); } }}>Retry indexing</Button>}
     </div>}
-    {busy && !data && <p role="status" className="text-sm text-muted-foreground">Searching…</p>}
-    {data && query.trim() && <p aria-live="polite" className="text-sm text-muted-foreground">{data.total} matches{busy ? " · Updating…" : ""}</p>}
-    {data && !query.trim() && <p className="rounded-lg border border-dashed border-border p-8 text-sm text-muted-foreground">Find an old discussion, a decision or a ticket number. Search uses words and prefixes; put an exact phrase in quotes.</p>}
-    {data && query.trim() && !data.hits.length && <p className="rounded-lg border border-dashed border-border p-8 text-sm text-muted-foreground">No matches{data.state.pending || data.state.unavailableThreads ? " in the text indexed so far" : ""}. Try fewer words or another filter.</p>}
-    <div className="space-y-3">{data?.hits.map(hit => <article key={hit.id} className="rounded-lg border border-border bg-card p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2"><button type="button" data-c247-ux-action="task-open" className="min-w-0 text-left text-sm font-medium text-primary hover:underline" onClick={() => navigate.toPluginPanel("desk", { subPath: withThread(hit.taskId, threadId) })}><SearchHighlight text={hit.titleMatch || hit.taskTitle} /></button><span className="text-xs text-muted-foreground">{hit.taskStatus === "waiting" ? "Waiting for response" : hit.taskStatus}</span></div>
-      <div className="mt-1 text-xs text-muted-foreground">{hit.label}{hit.at ? ` · ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(hit.at))}` : ""}</div>
-      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed"><SearchHighlight text={hit.snippet} /></p>
-      <div className="mt-3 flex flex-wrap items-center gap-3"><Button variant="outline" size="sm" data-c247-ux-action="task-open" onClick={() => navigate.toPluginPanel("desk", { subPath: withThread(hit.taskId, threadId) })}>Open task</Button>
-        {hit.threadId && <><Button variant="outline" size="sm" data-c247-ux-action="chat-open" onClick={() => navigate.toThread(hit.threadId!)}>Open chat</Button>{hit.sequence !== null && <Button variant="outline" size="sm" onClick={() => void openSearchMessage(hit.threadId!, hit.sequence!, navigate).catch(error => toast.error(error.message))}>Open message</Button>}</>}
-      </div>
-    </article>)}</div>
-    {data && (offset > 0 || data.nextOffset !== null) && <div className="flex items-center justify-between"><Button variant="outline" disabled={busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - 30))}>Previous</Button><span className="text-xs text-muted-foreground">{offset + 1}–{offset + data.hits.length} of {data.total}</span><Button variant="outline" disabled={busy || data.nextOffset === null} onClick={() => setOffset(data.nextOffset!)}>Next</Button></div>}
   </div></div>;
+}
+
+function Mentions({ hits, open, shown }: { hits: SearchHit[]; open: (hit: SearchHit) => void; shown: number }) {
+  const [all, setAll] = useState(false), rest = hits.length - shown;
+  return <ul className="space-y-1 px-2 pb-3">{(all ? hits : hits.slice(0, shown)).map(hit => <li key={hit.id}><button type="button" data-c247-ux-action="chat-open" aria-label={`${hit.threadId ? hit.sequence !== null ? "Open message" : "Open chat" : "Open task"}: ${hit.label}`} onClick={() => open(hit)} className="w-full rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <span className="text-xs text-muted-foreground">{hit.label}{hit.at ? ` · ${day(hit.at)}` : ""}</span>
+      <span className="line-clamp-2 whitespace-pre-wrap break-words text-sm leading-relaxed"><SearchHighlight text={hit.snippet} /></span>
+    </button></li>)}{!all && rest > 0 && <li><Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground" onClick={() => setAll(true)}>{shown ? `${rest} more here` : `${rest} ${rest === 1 ? "mention" : "mentions"} in chats and history`}</Button></li>}</ul>;
 }

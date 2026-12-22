@@ -107,7 +107,7 @@ Scheduled checks still collect fresh source receipts and follow pagination every
 
 The complete current export remains saved for auditing, coverage checks, exact citations and recovery. The analyst can find and read extra context with `c247_sync_context` when needed. It must read every primary analysis page before submission; unchanged context does not need to be read routinely. Omitted documents are never used as proof that a source was checked: current connector receipts still determine coverage and checkpoints.
 
-When there are no documents requiring analysis and no new work to review in the day plan, the check finishes without creating a model conversation. The Updates panel reports that the model was not used. Calendar import and measured agent-time reconciliation still run. Partial source coverage stays partial and does not advance that source's checkpoint.
+When there are no documents requiring analysis and no new work to review in the day plan, the check finishes without creating a model conversation. The Updates page reports that the model was not used. Calendar import and measured agent-time reconciliation still run. Partial source coverage stays partial and does not advance that source's checkpoint.
 
 Day-plan analysis is also incremental: new measured work, changed evidence and explicit requests for a new estimate become eligible. An AI estimate itself does not trigger another review of unchanged work. Only entries actually returned to the analyst are remembered as reviewed; an unread entry stays eligible for the next check. Manual time is never overwritten by this mechanism.
 
@@ -177,7 +177,7 @@ a check cancels all sources. More independent work can make a check take longer
 than the former shared three-minute deadline; it remains bounded by each
 source's allowance.
 
-**Connection diagnostics** appears on Updates and in Check history. Each attempt
+**Connection diagnostics** appears on the Updates page and in its Check history. Each attempt
 is saved immediately, including failed attempts followed by success. Records
 include time, duration, setup stage, outcome, failure category, HTTP statuses,
 parsed Retry-After and an allowlisted rate-limit reason when supplied by the

@@ -136,6 +136,7 @@ export default async function plugin(bb: BbPluginApi) {
     automationSet: async ({ enabled }) => { await settings.experimental_set({ automaticProcessing: enabled }); configuration = await settings.get(); return automatic.state(); },
     monthlyWaitingSet: async ({ enabled }) => { await settings.experimental_set({ monthlyWaitingChecks: enabled }); configuration = await settings.get(); waiting.enroll(); return automatic.state(); },
     automationRetry: ({ id }) => automatic.retry(id),
+    automationDismiss: ({ id }) => automatic.dismiss(id),
     pauseSession: ({ sessionId }) => automatic.pause(sessionId),
     backlogState: ({ runId }) => backlog.state(runId),
     backlogStart: input => backlog.start(input),
@@ -261,7 +262,7 @@ export default async function plugin(bb: BbPluginApi) {
     resume: ({ sessionId }) => runtime.resume(sessionId),
     cancel: ({ sessionId }) => runtime.cancel(sessionId),
     knowledge: ({ query, offset, id }) => {
-      if (!id) return repo.knowledge(query, offset);
+      if (!id) return repo.knowledge(query, offset, true);
       const entry = repo.knowledgeEntry(id);
       return { entries: entry ? [entry] : [], total: entry ? 1 : 0, nextOffset: null };
     },

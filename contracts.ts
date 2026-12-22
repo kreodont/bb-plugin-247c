@@ -216,7 +216,7 @@ export const syncRunSchema = z.object({
   connectionAttempts: z.array(connectionAttemptSchema).max(20).optional(),
 });
 export const sourceChatDeliverySchema = z.object({
-  automatic: z.boolean().optional(),
+  automatic: z.boolean().optional(), dismissedAt: z.string().optional(),
   requestId: z.uuid(), state: z.enum(["pending", "sending", "sent", "queued", "failed", "uncertain"]),
   threadId: idSchema.nullable(), message: z.string(), error: z.string().nullable(),
 });
@@ -333,6 +333,7 @@ export const rpcContract = defineRpcContract({
   automationSet: { input: z.object({ enabled: z.boolean() }).strict(), output: automationStateSchema },
   monthlyWaitingSet: { input: z.object({ enabled: z.boolean() }).strict(), output: automationStateSchema },
   automationRetry: { input: z.object({ id: z.string() }).strict(), output: automationStateSchema },
+  automationDismiss: { input: z.object({ id: z.string() }).strict(), output: automationStateSchema },
   pauseSession: { input: z.object({ sessionId: idSchema }).strict(), output: sessionSchema },
   ...backlogRpcContract,
   ...searchRpcContract,

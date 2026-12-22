@@ -1,14 +1,13 @@
-import { ChatIndicator } from "./chat-indicator.js";
 import { isLiveTask, taskStatusNames } from "./task-status.js";
 import { WaitingStatus } from "./waiting-age.js";
 import { beginUxAction } from "./ux-client.js";
 import { useUxRpc } from "./ux-app.js";
 import { usePlanningTimeZone } from "./day-zone.js";
 import { sortDayItems } from "./day-sort.js";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useBbNavigate, useRealtime, useRealtimeConnectionState } from "@get-bb/plugin-sdk/app";
-import type { rpcContract } from "./contracts.js";
-import { dayDateSchema, dayRpcContract, formatMinutes, localDay, parseMinutes, shiftDay, type DayItem, type DayView, type ReportedChange } from "./day-contracts.js";
+import type { TaskCard } from "./contracts.js";
+import { dayDateSchema, dayRpcContract, formatMinutes, localDay, parseMinutes, shiftDay, type DayItem, type DayView, type ReportedChange, type TimeReport } from "./day-contracts.js";
 import { z } from "zod";
 import { Button } from "./components/ui/button.js";
 import { Input } from "./components/ui/input.js";
@@ -94,7 +93,6 @@ export function CalendarStatus({ date }: { date?: string }) {
   </section>;
 }
 
-const sourceNames: Record<ReportedChange["source"], string> = { panel: "manual", conversation: "from chat", session_review: "session review", calendar: "auto", ai_estimate: "estimate · review", other: "other" };
 // The changes behind the current reported value: the latest replacement plus accepted
 // session estimates added after it (mirrors reportedComposition on the server).
 function composition(changes: ReportedChange[]) {
@@ -222,55 +220,116 @@ function DayRow({ item, refresh, register, openTask, openDay, openChat, hasActiv
     finally { setBusy(false); }
   }
   const inactive = item.removed || item.calendar && item.calendar.status !== "confirmed";
-  return <article ref={row} hidden={hidden && !dirty && !busy && !error} aria-label={`Day entry: ${item.title}`} className={cn("border-t border-border p-4", focused && "bg-primary/5", inactive && "bg-muted/20")}>
-    <div className="grid grid-cols-3 items-start gap-3 md:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_6.5rem]">
-      <div className="col-span-3 flex min-w-0 items-start gap-3 md:col-span-1">
-        {item.kind === "task" ? <input type="checkbox" className="mt-1 size-4 shrink-0 accent-current" aria-label={`Step completed: ${item.title}`} checked={item.state === "done"} disabled={busy && !flight.current || inactive || item.state === "carried"} onChange={e => void save({ state: e.target.checked ? "done" : "open" })} /> : <span aria-label="Calendar meeting" className="mt-0.5 text-primary">▦</span>}
-        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2">{item.taskId && hasActiveChat && <ChatIndicator />}{item.taskId ? <button type="button" className={cn("min-w-0 flex-1 break-words text-left text-sm font-medium underline-offset-4 hover:text-primary hover:underline", inactive && "text-muted-foreground")} onClick={() => void openTask(item.taskId!)}>{item.title}</button> : item.calendar?.url ? <a href={item.calendar.url} target="_blank" rel="noreferrer" className="break-words text-sm font-medium underline-offset-4 hover:underline">{item.title}</a> : <h3 className="break-words text-sm font-medium">{item.title}</h3>}{item.taskStatus && item.taskStatus !== "open" && <span className={cn("text-xs", item.taskStatus === "waiting" ? "rounded-full bg-sky-400/15 px-2 py-0.5 text-sky-700 dark:text-sky-300" : "text-muted-foreground")}>{item.taskStatus === "waiting" ? <WaitingStatus since={item.waitingSince} /> : taskStatusNames[item.taskStatus]}</span>}</div>
-          {item.calendar ? <p className="mt-1 text-xs text-muted-foreground">{shortDate(item.date)} · {eventTime(item.calendar.startAt, timeZone)}–{eventTime(item.calendar.endAt, timeZone)} · {item.calendar.status === "cancelled" ? "canceled" : item.calendar.status === "declined" ? "invitation declined" : item.calendar.status === "excluded" ? "excluded from meeting time" : "from calendar"}</p> : item.step && <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">{item.step}</p>}
-          {item.carriedTo && <button className="mt-1 text-xs text-primary hover:underline" onClick={() => void openDay(item.carriedTo!)}>Continuation {shortDate(item.carriedTo)}</button>}
-          {item.reportOnly && <p className="mt-1 text-xs text-muted-foreground">Reported time is saved here. The meeting is planned for {shortDate(item.date)}.</p>}
-          {item.removed && <p className="mt-1 text-xs text-muted-foreground">Removed from the day; saved reported time is excluded from totals.</p>}
-          {!item.calendar && item.plannedMinutes === null && item.reportedMinutes !== null && <p className="mt-1 text-xs text-muted-foreground">Outside the plan</p>}
-          {item.taskId && (hasActiveChat || isLiveTask(item.taskStatus)) && <Button data-c247-ux-action={hasActiveChat ? "chat-open" : "chat-new"} type="button" className="mt-2" size="sm" variant={hasActiveChat ? "default" : "outline"} disabled={chatBusy} onClick={() => void openChat(item.taskId!, hasActiveChat)}><Icon name={hasActiveChat ? "MessageSquare" : "Plus"} aria-hidden="true" />{hasActiveChat ? "Open chat" : "New chat"}</Button>}
+  const summary = draft.reportedWorkSummary.trim();
+  const origin = item.calendar ? item.reportedMode === "calendar" ? item.reportedMinutes === null ? "after the meeting" : null : null
+    : item.reportedMode === "estimate" && item.reportedMinutes !== null ? "estimate" : item.reportedMinutes === null && !item.reportedLocked && (item.actualMinutes ?? 0) > 0 ? "awaiting AI estimate" : null;
+  const text = <K extends keyof typeof draft>(field: K) => ({ value: draft[field], onFocus: () => { focusedField.current = field; }, onBlur: () => { focusedField.current = null; if (!error) void save(); } });
+  const enter = (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); void save(); } };
+  return <article ref={row} hidden={hidden && !dirty && !busy && !error} aria-label={`Day entry: ${item.title}`} className={cn("px-4 py-3", focused && "bg-primary/5", inactive && "bg-muted/20")}>
+    <div className="flex items-start gap-3">
+      <span className="flex h-8 w-4 shrink-0 items-center justify-center">{item.kind === "meeting" ? <Icon name="Calendar" aria-label="Calendar meeting" className="size-4 text-muted-foreground" /> : hasActiveChat ? <Icon name="MessageSquare" aria-label="Chat open" className="size-4 text-muted-foreground" /> : null}</span>
+      <div className="min-w-0 flex-1 pt-1.5">
+        {item.taskId ? <button type="button" className={cn("line-clamp-2 break-words text-left text-sm font-medium leading-5 hover:underline", inactive && "text-muted-foreground")} onClick={() => void openTask(item.taskId!)}>{item.title}</button> : item.calendar?.url ? <a href={item.calendar.url} target="_blank" rel="noreferrer" className="block break-words text-sm font-medium leading-5 hover:underline">{item.title}</a> : <h3 className="break-words text-sm font-medium leading-5">{item.title}</h3>}
+        <div className="mt-0.5 space-y-0.5 text-xs leading-5 text-muted-foreground">
+          {item.calendar && <p>{item.reportOnly && `${shortDate(item.date)}, `}{eventTime(item.calendar.startAt, timeZone)}–{eventTime(item.calendar.endAt, timeZone)}{item.calendar.status === "cancelled" ? " · canceled" : item.calendar.status === "declined" ? " · invitation declined" : item.calendar.status === "excluded" ? " · excluded from meeting time" : ""}</p>}
+          {!details && summary && !item.calendar && <p className="line-clamp-2">{summary}</p>}
+          {!details && !summary && item.step && <p className="line-clamp-2">{item.step}</p>}
+          {details && item.taskStatus === "waiting" && <p><WaitingStatus since={item.waitingSince} /></p>}
+          {item.carriedTo && <button type="button" className="hover:underline" onClick={() => void openDay(item.carriedTo!)}>Continues on {shortDate(item.carriedTo)}</button>}
+          {item.removed && <p>Removed from the day. Its saved time is excluded from totals.</p>}
+          {item.reportedMode === "estimate" && item.reportedMinutes !== null && <div className="flex flex-wrap items-center gap-2"><p className="min-w-48 flex-1">{item.reportedEstimate?.reason}</p><Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => void save({ reportedMinutes: item.reportedMinutes })}>Confirm reported</Button></div>}
         </div>
       </div>
-      <label className="text-xs text-muted-foreground">Planned<Input aria-label={`Planned: ${item.title}`} className="mt-1 text-right tabular-nums" value={draft.planned} placeholder="—" onFocus={() => { focusedField.current = "planned"; }} onBlur={() => { focusedField.current = null; if (!error) void save(); }} onChange={e => edit("planned", e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void save(); } }} />{item.calendar && <span className="mt-1 block text-right text-xs">{item.plannedMode === "calendar" ? "calendar" : "manual"}</span>}</label>
-      <div className="text-xs text-muted-foreground">Actual<output aria-label={`Actual: ${item.title}`} className="mt-1 flex h-9 items-center justify-end rounded-md border border-transparent px-3 text-sm tabular-nums text-foreground">{formatMinutes(item.actualMinutes)}</output><span className="mt-1 block text-right text-xs">{item.kind === "meeting" ? "= reported" : "agents"}</span></div>
-      <label className="text-xs text-muted-foreground">Reported<Input data-c247-ux-action="reported-edit" ref={reportedInput} aria-label={`Reported: ${item.title}`} className="mt-1 text-right tabular-nums" value={draft.reported} placeholder="—" onFocus={() => { focusedField.current = "reported"; }} onBlur={() => { focusedField.current = null; if (!error) void save(); }} onChange={e => edit("reported", e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void save(); } }} />{item.calendar && <span className="mt-1 block text-right text-xs">{item.reportedMode === "calendar" ? item.reportedMinutes === null ? "after the meeting" : "auto" : "manual"}</span>}{!item.calendar && <span className="mt-1 block text-right text-xs">{item.reportedMode === "estimate" && item.reportedMinutes !== null ? "estimate · review" : item.reportedMinutes !== null || item.reportedLocked ? sourceNames[item.reportedChanges.at(-1)?.source ?? "panel"] : (item.actualMinutes ?? 0) > 0 ? "awaiting AI estimate" : ""}</span>}</label>
+      <div className="shrink-0 text-right"><Input data-c247-ux-action="reported-edit" ref={reportedInput} aria-label={`Reported: ${item.title}`} className="h-8 w-20 bg-background text-right tabular-nums" placeholder="—" {...text("reported")} onChange={e => edit("reported", e.target.value)} onKeyDown={enter} />{origin && <span className="mt-1 block text-xs text-muted-foreground">{origin}</span>}</div>
+      <Button size="sm" variant="ghost" className="w-8 px-0" aria-label="Details" aria-description={item.title} aria-expanded={details} onClick={() => setDetails(!details)}><Icon name={details ? "ChevronDown" : "ChevronRight"} aria-hidden="true" /></Button>
     </div>
-    {(item.reportedMinutes !== null || draft.reported.trim() || draft.reportedWorkSummary) && <label className="mt-3 block text-xs text-muted-foreground">Work summary
-      <textarea aria-label={`Work summary: ${item.title}`} maxLength={2000} rows={2} className="mt-1 w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm text-foreground"
-        placeholder="Briefly describe the work done, in English."
-        value={draft.reportedWorkSummary} onFocus={() => { focusedField.current = "reportedWorkSummary"; }} onBlur={() => { focusedField.current = null; if (!error) void save(); }} onChange={e => edit("reportedWorkSummary", e.target.value)} />
-    </label>}
-    {item.reportedMinutes !== null && item.reportedMode !== "estimate" && <ReportedOrigin changes={item.reportedChanges} timeZone={timeZone} />}
-    {item.reportedMode === "estimate" && item.reportedMinutes !== null && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><p className="min-w-48 flex-1">{item.reportedEstimate?.reason}</p><Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => void save({ reportedMinutes: item.reportedMinutes })}>Confirm reported</Button></div>}
-    <div className="mt-3 flex flex-wrap items-center gap-2"><Button size="sm" variant="ghost" onClick={() => setDetails(!details)} aria-expanded={details}>Details</Button>{(dirty || busy || saved) && <span role="status" className="mr-auto text-xs text-muted-foreground">{busy ? "Saving…" : error ? "Not saved" : dirty ? "Waiting to save…" : "Saved"}</span>}{dirty && error && <><Button size="sm" variant="ghost" disabled={busy} onClick={discard}>Discard edit</Button><Button size="sm" disabled={busy} onClick={() => void save()}>Retry save</Button></>}{item.removed ? <Button size="sm" variant="outline" disabled={busy && !flight.current} onClick={() => void save({ removed: false })}>Restore to day</Button> : <Button size="sm" variant="ghost" disabled={busy && !flight.current} onClick={() => void save({ removed: true })}>Remove from day</Button>}</div>
+    {(dirty || busy || saved || item.removed) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">{(dirty || busy || saved) && <span role="status" className="text-xs text-muted-foreground">{busy ? "Saving…" : error ? "Not saved" : dirty ? "Waiting to save…" : "Saved"}</span>}{dirty && error && <><Button size="sm" variant="ghost" disabled={busy} onClick={discard}>Discard edit</Button><Button size="sm" disabled={busy} onClick={() => void save()}>Retry save</Button></>}{item.removed && <Button size="sm" variant="outline" disabled={busy && !flight.current} onClick={() => void save({ removed: false })}>Restore to day</Button>}</div>}
     <ErrorText error={error} />
     {dirty && error && item.revision !== baseRevision && <div className="mt-2 rounded-lg bg-muted/40 p-3 text-xs"><p>Currently saved: planned {formatMinutes(item.plannedMinutes)}, reported {formatMinutes(item.reportedMinutes)}.</p><Button className="mt-2" size="sm" variant="outline" onClick={() => void save({}, true)}>Apply my edit</Button></div>}
-    {details && <div className="mt-3 space-y-3 border-t border-border pt-3">
-      <label className="block text-xs text-muted-foreground">{item.calendar ? "Meeting note" : "What to do on this day"}<textarea className="mt-1 min-h-16 w-full rounded-lg border border-input bg-transparent p-2 text-sm text-foreground" value={draft.step} onFocus={() => { focusedField.current = "step"; }} onBlur={() => { focusedField.current = null; if (!error) void save(); }} onChange={e => edit("step", e.target.value)} /></label>
-      {item.kind === "task" && !item.removed && <div className="flex flex-wrap items-center gap-2"><Input type="date" aria-label={`Continuation date: ${item.title}`} className="w-40" value={carryDate} onChange={e => setCarryDate(e.target.value)} /><Button variant="outline" size="sm" disabled={busy || item.state === "carried"} onClick={() => void carry()}>Continue on another day</Button></div>}
-      {item.calendar && <label className="block text-xs text-muted-foreground">Reported date<Input type="date" className="mt-1 w-40" aria-label={`Reported date: ${item.title}`} value={draft.reportedDate} onFocus={() => { focusedField.current = "reportedDate"; }} onBlur={() => { focusedField.current = null; if (!error) void save(); }} onChange={e => edit("reportedDate", e.target.value)} /></label>}
-      {item.calendar && <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy && !flight.current} onClick={() => void save({ reportedMinutes: 0 })}>Did not attend</Button>{item.plannedMode === "manual" && <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "planned" })}>Planned from calendar</Button>}{item.reportedMode === "manual" && <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "reported" })}>Automatic reported time</Button>}</div>}
-      {item.taskId && item.reportedMode !== "estimate" && (item.reportedLocked || item.reportedMinutes !== null) && (item.actualMinutes ?? 0) > 0 && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "reported" })}>Request AI estimate</Button>}
-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" onClick={() => setHistory(!history)} aria-expanded={history}>Edit history</Button></div>
+    {details && <div className="mt-3 space-y-4 border-t border-border pl-7 pt-3">
+      <label className="block text-xs text-muted-foreground">Work summary<textarea aria-label={`Work summary: ${item.title}`} maxLength={2000} rows={2} className="mt-1 w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" placeholder="Briefly describe the work done, in English." {...text("reportedWorkSummary")} onChange={e => edit("reportedWorkSummary", e.target.value)} /></label>
+      {item.reportedMinutes !== null && item.reportedMode !== "estimate" && <ReportedOrigin changes={item.reportedChanges} timeZone={timeZone} />}
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="text-xs text-muted-foreground">Planned<Input aria-label={`Planned: ${item.title}`} className="mt-1 h-8 w-24 bg-background text-right tabular-nums text-foreground" placeholder="—" {...text("planned")} onChange={e => edit("planned", e.target.value)} onKeyDown={enter} /></label>
+        <p className="text-xs text-muted-foreground">{item.kind === "meeting" ? "Meeting time" : "Agent time"}<output aria-label={`Actual: ${item.title}`} className="mt-1 flex h-8 items-center text-sm tabular-nums text-foreground">{formatMinutes(item.actualMinutes)}</output></p>
+        {item.calendar && <label className="text-xs text-muted-foreground">Reported date<Input type="date" className="mt-1 h-8 w-40 bg-background text-foreground" aria-label={`Reported date: ${item.title}`} {...text("reportedDate")} onChange={e => edit("reportedDate", e.target.value)} /></label>}
+      </div>
+      <label className="block text-xs text-muted-foreground">{item.calendar ? "Meeting note" : "What to do on this day"}<textarea className="mt-1 min-h-16 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" {...text("step")} onChange={e => edit("step", e.target.value)} /></label>
+      {item.kind === "task" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-current" aria-label={`Step completed: ${item.title}`} checked={item.state === "done"} disabled={busy && !flight.current || inactive || item.state === "carried"} onChange={e => void save({ state: e.target.checked ? "done" : "open" })} />Done for this day</label>}
+      <div className="flex flex-wrap items-center gap-2">
+        {item.taskId && (hasActiveChat || isLiveTask(item.taskStatus)) && <Button data-c247-ux-action={hasActiveChat ? "chat-open" : "chat-new"} type="button" size="sm" variant="outline" disabled={chatBusy} onClick={() => void openChat(item.taskId!, hasActiveChat)}><Icon name={hasActiveChat ? "MessageSquare" : "Plus"} aria-hidden="true" />{hasActiveChat ? "Open chat" : "New chat"}</Button>}
+        {item.calendar && <><Button size="sm" variant="outline" disabled={busy && !flight.current} onClick={() => void save({ reportedMinutes: 0 })}>Did not attend</Button>{item.plannedMode === "manual" && <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "planned" })}>Planned from calendar</Button>}{item.reportedMode === "manual" && <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "reported" })}>Automatic reported time</Button>}</>}
+        {item.taskId && item.reportedMode !== "estimate" && (item.reportedLocked || item.reportedMinutes !== null) && (item.actualMinutes ?? 0) > 0 && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "reported" })}>Request AI estimate</Button>}
+        {!item.removed && <Button size="sm" variant="ghost" disabled={busy && !flight.current} onClick={() => void save({ removed: true })}>Remove from day</Button>}
+        <Button size="sm" variant="ghost" onClick={() => setHistory(!history)} aria-expanded={history}>Edit history</Button>
+      </div>
+      {item.kind === "task" && !item.removed && <div className="flex flex-wrap items-center gap-2"><Input type="date" aria-label={`Continuation date: ${item.title}`} className="h-8 w-40 bg-background" value={carryDate} onChange={e => setCarryDate(e.target.value)} /><Button variant="outline" size="sm" disabled={busy || item.state === "carried"} onClick={() => void carry()}>Continue on another day</Button></div>}
       {history && <ItemHistory id={item.id} />}
     </div>}
   </article>;
 }
 
-export function DayPage({ date, report = false, period = "week", threadId, focusTaskId }: { date: string; report?: boolean; period?: "day" | "week"; threadId?: string; focusTaskId?: string }) {
+const longDate = (date: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+const weekday = (date: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+
+/** One week at a glance. Choosing a day opens it, choosing the total opens the
+ * whole week, so a report needs no separate screen. */
+function WeekStrip({ date, week, today, report, dayTotal, go }: { date: string; week: boolean; today: string; report: TimeReport; dayTotal: number; go: (path: string) => void }) {
+  const totals = new Map<string, number>();
+  for (const row of report.rows) for (const day of row.days) totals.set(day.date, (totals.get(day.date) ?? 0) + (day.reportedMinutes ?? 0));
+  // The open day reflects an edit as soon as it is saved.
+  if (!week) totals.set(date, dayTotal);
+  const days = Array.from({ length: 7 }, (_, index) => shiftDay(report.from, index));
+  const cell = "flex min-w-0 flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  return <div role="group" aria-label="Week" className="grid grid-cols-4 gap-1 rounded-xl border border-border bg-card p-1 @xl:grid-cols-8">
+    {days.map(day => { const minutes = totals.get(day) ?? 0, chosen = !week && day === date; return <button key={day} type="button" aria-label={`${longDate(day)}: ${formatMinutes(minutes)}`} aria-current={chosen ? "date" : undefined} onClick={() => go(`day/${day}`)} className={cn(cell, chosen ? "bg-foreground text-background" : "hover:bg-muted")}>
+      <span className={cn(!chosen && "text-muted-foreground", day === today && "font-semibold underline underline-offset-4")}>{weekday(day)} {Number(day.slice(8))}</span><span className="text-sm font-medium tabular-nums">{minutes ? formatMinutes(minutes) : "—"}</span></button>; })}
+    <button type="button" aria-label={`Whole week: ${formatMinutes(report.totals.reportedMinutes)}`} aria-current={week ? "true" : undefined} onClick={() => go(`report/week/${date}`)} className={cn(cell, week ? "bg-foreground text-background" : "hover:bg-muted")}>
+      <span className={cn(!week && "text-muted-foreground")}>Week</span><span className="text-sm font-medium tabular-nums">{formatMinutes(report.totals.reportedMinutes)}</span></button>
+  </div>;
+}
+
+/** Repeated meetings have one calendar entry per day. A week reads better with
+ * one line per meeting. */
+export function weekRows(rows: TimeReport["rows"]): TimeReport["rows"] {
+  const merged = new Map<string, TimeReport["rows"][number]>();
+  const add = (a: number | null, b: number | null) => a === null ? b : b === null ? a : a + b;
+  for (const row of rows) {
+    const key = row.kind === "meeting" ? `meeting:${row.title}` : row.key, previous = merged.get(key);
+    merged.set(key, previous ? { ...previous, plannedMinutes: add(previous.plannedMinutes, row.plannedMinutes), actualMinutes: add(previous.actualMinutes, row.actualMinutes), reportedMinutes: add(previous.reportedMinutes, row.reportedMinutes),
+      estimatedReported: previous.estimatedReported || row.estimatedReported, days: [...previous.days, ...row.days].sort((a, b) => a.date.localeCompare(b.date)) } : row);
+  }
+  return sortDayItems([...merged.values()]);
+}
+
+function AddTask({ taken, busy, add }: { taken: Set<string>; busy: boolean; add: (taskId: string) => void }) {
+  const rpc = useUxRpc();
+  const [query, setQuery] = useState(""), [tasks, setTasks] = useState<TaskCard[] | null>(null), [error, setError] = useState<string | null>(null);
+  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean), searching = words.length > 0;
+  useEffect(() => {
+    if (!searching) return;
+    let live = true;
+    rpc.call("list", { history: true }).then(value => { if (live) { setTasks(value.tasks); setError(null); } }, () => { if (live) setError("Tasks could not be loaded. Try again."); });
+    return () => { live = false; };
+  }, [rpc, searching]);
+  const matches = searching ? (tasks ?? []).filter(task => !taken.has(task.id) && words.every(word => `${task.title} ${task.customer ?? ""}`.toLocaleLowerCase().includes(word)))
+    .sort((a, b) => Number(isLiveTask(b.status)) - Number(isLiveTask(a.status))).slice(0, 6) : [];
+  return <div className="px-4 py-3"><div className="relative"><Icon name="Plus" aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" /><Input className="h-8 bg-background pl-8" value={query} maxLength={200} onChange={event => setQuery(event.target.value)} aria-label="Add a task to this day" placeholder="Add a task to this day" /></div>
+    <ErrorText error={error} />
+    {searching && tasks && !matches.length && <p role="status" className="px-2 pt-2 text-xs text-muted-foreground">No matching tasks.</p>}
+    {matches.length > 0 && <ul aria-label="Matching tasks" className="mt-1">{matches.map(task => <li key={task.id}><button type="button" disabled={busy} onClick={() => { add(task.id); setQuery(""); }} className="flex w-full items-baseline gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50"><span className="min-w-0 flex-1 truncate">{task.title}</span><span className="text-xs text-muted-foreground">{taskStatusNames[task.status]}</span></button></li>)}</ul>}
+  </div>;
+}
+
+export function DayPage({ date, week = false, threadId, focusTaskId }: { date: string; week?: boolean; threadId?: string; focusTaskId?: string }) {
   const timeZone = usePlanningTimeZone();
   const rpc = useUxRpc(), navigate = useBbNavigate();
   const load = useCallback(async () => {
-    const [day, tasks, time] = await Promise.all([rpc.call("day", { date }), report ? Promise.resolve(null) : rpc.call("list", { history: true }), report ? rpc.call("timeReport", { date, period }) : Promise.resolve(null)]);
-    return { day, tasks: tasks?.tasks ?? [], time };
-  }, [rpc, date, report, period]);
+    const [day, list, report] = await Promise.all([rpc.call("day", { date }), rpc.call("list", { history: false }), rpc.call("timeReport", { date, period: "week" })]);
+    return { day, tasks: list.tasks, report };
+  }, [rpc, date]);
   const { data, error, refresh } = useDaySnapshot(load);
-  const [mutationError, setMutationError] = useState<string | null>(null), [busy, setBusy] = useState(false), [taskId, setTaskId] = useState(focusTaskId ?? "");
-  const [showClosed, setShowClosed] = useState(false), [query, setQuery] = useState("");
+  const [mutationError, setMutationError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const [removedDate, setRemovedDate] = useState<string | null>(null);
   const showRemoved = removedDate === date;
   const flushers = useRef(new Map<string, Flush>());
@@ -279,7 +338,7 @@ export function DayPage({ date, report = false, period = "week", threadId, focus
   const [openingChat, setOpeningChat] = useState(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const register = useCallback((id: string, flush: Flush | null) => { if (flush) flushers.current.set(id, flush); else flushers.current.delete(id); }, []);
-  const route = report ? `report/${period}/${date}` : taskDayPath(date, focusTaskId);
+  const route = week ? `report/week/${date}` : taskDayPath(date, focusTaskId);
   async function flushAll() { for (const flush of [...flushers.current.values()]) if (!await flush()) return false; return true; }
   useNavigationGuard(() => chatFlight.current ? Promise.resolve(false) : flushAll());
   async function go(path: string) {
@@ -289,6 +348,7 @@ export function DayPage({ date, report = false, period = "week", threadId, focus
   }
   async function openTask(id: string) { await go(`${id}/from/${route}`); }
   async function openDay(next: string) { if (dayDateSchema.safeParse(next).success) await go(taskDayPath(next, focusTaskId)); }
+  const move = (next: string) => void (week ? go(`report/week/${next}`) : openDay(next));
   async function openChat(id: string, existing: boolean) {
     if (chatFlight.current) return;
     const finish = beginUxAction(existing ? "chat-open" : "chat-new");
@@ -310,33 +370,44 @@ export function DayPage({ date, report = false, period = "week", threadId, focus
     catch (e) { setMutationError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
-  const choices = data?.tasks.filter(task => (showClosed || isLiveTask(task.status) || task.id === focusTaskId) && !data.day.items.some(i => i.taskId === task.id && !i.reportOnly) && task.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())) ?? [];
-  const chosenTaskId = choices.some(task => task.id === taskId) ? taskId : choices[0]?.id ?? "";
-  const totals = data?.time?.totals ?? data?.day.totals;
-  return <div className="h-full min-h-0 overflow-y-auto"><div className="mx-auto max-w-6xl space-y-4 p-4 md:p-5">
-    <div className="flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-xl font-medium">{report ? "Time report" : "Day"}</h1><p className="mt-1 text-sm text-muted-foreground">{report ? "Planned, actual and reported time are totaled separately." : "Plan the day, see agent time, and review time to report."}</p></div><div className="flex gap-2"><Button variant={report ? "outline" : "default"} onClick={() => void go(`day/${date}`)}>Day</Button><Button variant={report ? "default" : "outline"} onClick={() => void go(`report/${period}/${date}`)}>Report</Button></div></div>
-    <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><Button size="icon" variant="outline" aria-label="Previous day" onClick={() => void go(report ? `report/${period}/${shiftDay(date, -1)}` : `day/${shiftDay(date, -1)}`)}><Icon name="ChevronLeft" /></Button><Input type="date" aria-label="Plan date" value={date} className="w-40" onChange={e => { if (dayDateSchema.safeParse(e.target.value).success) void go(report ? `report/${period}/${e.target.value}` : `day/${e.target.value}`); }} /><Button size="icon" variant="outline" aria-label="Next day" onClick={() => void go(report ? `report/${period}/${shiftDay(date, 1)}` : `day/${shiftDay(date, 1)}`)}><Icon name="ChevronRight" /></Button><Button variant="ghost" size="sm" aria-label="Go to today" onClick={() => void go(report ? `report/${period}/${localDay(new Date(), timeZone)}` : `day/${localDay(new Date(), timeZone)}`)}>Today</Button></div>{report && <div className="flex gap-2"><Button size="sm" variant={period === "day" ? "default" : "outline"} onClick={() => void go(`report/day/${date}`)}>By day</Button><Button size="sm" variant={period === "week" ? "default" : "outline"} onClick={() => void go(`report/week/${date}`)}>By week</Button></div>}</div>
+  const today = localDay(new Date(), timeZone);
+  const totals = week ? data?.report.totals : data?.day.totals, items = data?.day.items ?? [], removed = items.filter(i => i.removed).length;
+  return <div className="@container h-full min-h-0 overflow-y-auto"><div className="mx-auto max-w-4xl space-y-4 p-4 md:p-6">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="ghost" className="w-8 px-0" aria-label="Previous week" onClick={() => move(shiftDay(date, -7))}><Icon name="ChevronLeft" aria-hidden="true" /></Button>
+      <p className="text-sm font-medium tabular-nums">{data ? `${shortDate(data.report.from)} – ${shortDate(data.report.through)}` : shortDate(date)}</p>
+      <Button size="sm" variant="ghost" className="w-8 px-0" aria-label="Next week" onClick={() => move(shiftDay(date, 7))}><Icon name="ChevronRight" aria-hidden="true" /></Button>
+      {(date !== today || week) && <Button size="sm" variant="ghost" onClick={() => void openDay(today)}>Go to today</Button>}
+      <Input type="date" aria-label="Go to date" value={date} className="ml-auto h-8 w-36 border-transparent text-muted-foreground hover:border-input" onChange={e => { if (dayDateSchema.safeParse(e.target.value).success) move(e.target.value); }} />
+    </div>
     <ErrorText error={mutationError ?? error} />
-    {totals && <div className="flex flex-wrap gap-x-6 gap-y-2 rounded-lg border border-border bg-card px-4 py-2"><div className="flex items-baseline gap-2"><p className="text-xs text-muted-foreground">Planned time</p><p className="text-base font-medium tabular-nums">{formatMinutes(totals.plannedMinutes)}</p></div><div className="flex items-baseline gap-2"><p className="text-xs text-muted-foreground">Actual time</p><p className="text-base font-medium tabular-nums">{formatMinutes(totals.actualMinutes)}</p></div><div className="flex items-baseline gap-2"><p className="text-xs text-muted-foreground">Reported time</p><p className="text-base font-medium tabular-nums">{formatMinutes(totals.reportedMinutes)}</p></div></div>}
-    {!!totals?.estimatedReported && <p role="status" className="rounded-lg bg-muted/40 p-3 text-sm">Reported time includes {totals.estimatedReported} automatic estimate(s). Review them before using this work report.</p>}
-
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">Opening the saved day…</p>}
-    {data && !report && <>
-      <section className="overflow-hidden rounded-xl border border-border bg-card"><div className="flex flex-wrap items-center justify-between gap-3 p-4"><h2 className="font-medium">Tasks and meetings</h2><div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground"><span>Reported: longest first</span><span>{data.day.items.filter(i => !i.removed).length} records</span>{data.day.items.some(i => i.removed) && <label className="flex items-center gap-2"><input type="checkbox" checked={showRemoved} onChange={e => setRemovedDate(e.target.checked ? date : null)} /> Show removed ({data.day.items.filter(i => i.removed).length})</label>}</div></div>
-        {/* Keep hidden rows mounted so an in-flight save retains its draft and navigation guard. */}
-        {sortDayItems(data.day.items).map(item => <DayRow key={item.id} item={item} hidden={item.removed && !showRemoved} focused={item.taskId === focusTaskId && (!item.removed || showRemoved)} refresh={refresh} register={register} openTask={openTask} openDay={openDay} openChat={openChat} hasActiveChat={Boolean(data.tasks.find(t => t.id === item.taskId)?.activeSession)} chatBusy={openingChat} />)}
-        {!data.day.items.some(i => !i.removed) && <p className="border-t border-border p-7 text-center text-sm text-muted-foreground">The plan is empty. Add tasks or check the calendar.</p>}
-        <form className="space-y-3 border-t border-border p-4" onSubmit={e => { e.preventDefault(); const chosen = chosenTaskId; if (chosen && choices.some(t => t.id === chosen)) void action(async () => { await rpc.call("dayAdd", { date, taskId: chosen, requestId: crypto.randomUUID() }); setTaskId(""); }); }}><div className="flex flex-wrap gap-2"><Input value={query} onChange={e => { setQuery(e.target.value); setTaskId(""); }} aria-label="Find a task for this day" placeholder="Find a task for this day" className="min-w-48 flex-1" /><label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={showClosed} onChange={e => { setShowClosed(e.target.checked); setTaskId(""); }} /> Include closed tasks</label></div><div className="flex flex-wrap gap-2"><select className="min-w-48 flex-1 rounded-lg border border-input bg-background p-2 text-sm" aria-label="Task to plan" value={chosenTaskId} onChange={e => setTaskId(e.target.value)} disabled={!choices.length || busy}>{choices.length ? choices.map(task => <option key={task.id} value={task.id}>{task.title}</option>) : <option value="">No matching tasks</option>}</select><Button type="submit" variant="outline" disabled={busy || !choices.length}>Add to day</Button></div></form>
-      </section>
-      <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Planning, calendar and time details</summary><div className="mt-4 space-y-4">
-    {!report && <DayPlannerControl key={date} date={date} beforeStart={flushAll} refreshDay={refresh} />}
-      <DayParameters config={data.day.config} register={register} refresh={refresh} planned={data.day.totals.plannedMinutes} />
-    {data && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p>Actual sums completed agent runs, excluding recorded approval and question waits. Parallel agents add together; meetings equal reported.{data.day.agentTime?.checkedAt ? ` Checked ${eventTime(data.day.agentTime.checkedAt, timeZone)} · tracking since ${data.day.agentTime.from}.` : ""}</p><Button size="sm" variant="outline" disabled={busy || data.day.agentTime?.running} onClick={() => void action(() => rpc.call("agentTimeSync", {}))}>Refresh agent time</Button>{data.day.agentTime?.errors.length ? <p role="alert" className="w-full whitespace-pre-wrap text-destructive">Some measurements could not be refreshed. Saved time is preserved. {data.day.agentTime.errors.join("\n")}</p> : null}</div>}
-      <p className="text-xs leading-relaxed text-muted-foreground">Planned time stays as entered. Actual counts agent runtime and excludes your reading, checking and other work. Completed agent work outside the plan is added with planned = 0. AI proposes reported minutes from the volume and type of work, including reading and checking. Estimates need your review. Manual reported time is independent and preserved. A blank field means unspecified time; 0 means an explicit zero minutes. The checkbox marks the daily step. Entry edits save automatically after a short pause, when leaving the field, or when pressing Enter.</p>
-      <CalendarStatus date={date} />
-      </div></details>
+    {data && totals && <>
+      <WeekStrip date={date} week={week} today={today} report={data.report} dayTotal={data.day.totals.reportedMinutes} go={path => void go(path)} />
+      <div className="flex flex-wrap items-baseline justify-between gap-3 px-1 pt-2"><h1 className="text-base font-medium">{week ? `Week of ${longDate(data.report.from)}` : longDate(date)}</h1><p className="text-sm text-muted-foreground"><span className="font-medium tabular-nums text-foreground">{formatMinutes(totals.reportedMinutes)}</span> reported</p></div>
+      {totals.estimatedReported > 0 && <p role="status" className="px-1 text-sm text-muted-foreground">{totals.estimatedReported === 1 ? "One value is an estimate" : `${totals.estimatedReported} values are estimates`}. Review before reporting.</p>}
     </>}
-    {data?.time && <section className="overflow-hidden rounded-xl border border-border bg-card"><h2 className="p-4 text-sm font-medium">{shortDate(data.time.from)} — {shortDate(data.time.through)}</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-muted/30 text-xs text-muted-foreground"><tr><th className="px-4 py-3 font-medium">Task / meeting</th><th className="px-4 py-3 text-right font-medium">Planned</th><th className="px-4 py-3 text-right font-medium">Actual</th><th className="px-4 py-3 text-right font-medium">Reported</th></tr></thead><tbody>{data.time.rows.map(row => <tr key={row.key} className="border-t border-border"><td className="px-4 py-3">{row.taskId ? <button className="text-left font-medium underline-offset-4 hover:text-primary hover:underline" onClick={() => void openTask(row.taskId!)}>{row.title}</button> : <span className="font-medium">{row.title}</span>}<div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">{row.days.map(day => <button key={`${day.itemId}:${day.date}`} className="text-xs text-muted-foreground hover:text-primary hover:underline" onClick={() => void openDay(day.date)}>{shortDate(day.date)} · actual {formatMinutes(day.actualMinutes)} · reported {formatMinutes(day.reportedMinutes)}{day.estimatedReported ? " (estimate)" : ""}</button>)}</div></td><td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{formatMinutes(row.plannedMinutes)}</td><td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{formatMinutes(row.actualMinutes)}</td><td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{formatMinutes(row.reportedMinutes)}{row.estimatedReported && <span className="block text-xs text-muted-foreground">includes estimate</span>}</td></tr>)}</tbody><tfoot className="border-t border-border font-medium"><tr><td className="px-4 py-3">Total</td><td className="px-4 py-3 text-right tabular-nums">{formatMinutes(data.time.totals.plannedMinutes)}</td><td className="px-4 py-3 text-right tabular-nums">{formatMinutes(data.time.totals.actualMinutes)}</td><td className="px-4 py-3 text-right tabular-nums">{formatMinutes(data.time.totals.reportedMinutes)}</td></tr></tfoot></table></div>{!data.time.rows.length && <p className="px-4 pb-5 text-sm text-muted-foreground">No time has been entered for this period yet.</p>}<p className="border-t border-border px-4 py-3 text-xs text-muted-foreground">{data.time.totals.missingReported ? `Without reported time: ${data.time.totals.missingReported}. ` : ""}Click a date to open that day and edit an entry. Timezone: {data.time.timeZone}.</p></section>}
+    {data && week && <ul aria-label="Week by task" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{weekRows(data.report.rows).map(row => <li key={row.key} className="flex items-start gap-4 px-4 py-3">
+      <div className="min-w-0 flex-1">{row.taskId ? <button type="button" className="line-clamp-2 break-words text-left text-sm font-medium leading-5 hover:underline" onClick={() => void openTask(row.taskId!)}>{row.title}</button> : <p className="break-words text-sm font-medium leading-5">{row.title}</p>}
+        <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs leading-5 text-muted-foreground">{row.days.map(day => <button type="button" key={`${day.itemId}:${day.date}`} className="tabular-nums hover:text-foreground hover:underline" onClick={() => void openDay(day.date)}>{shortDate(day.date)} · {formatMinutes(day.reportedMinutes)}{day.estimatedReported ? " (estimate)" : ""}</button>)}</div></div>
+      <span className="text-sm tabular-nums">{formatMinutes(row.reportedMinutes)}</span></li>)}
+      {!data.report.rows.length && <li className="px-4 py-8 text-center text-sm text-muted-foreground">Nothing recorded this week.</li>}</ul>}
+    {data && !week && <>
+      <section aria-label="Entries" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+        {/* Keep hidden rows mounted so an in-flight save retains its draft and navigation guard. */}
+        {sortDayItems(items).map(item => <DayRow key={item.id} item={item} hidden={item.removed && !showRemoved} focused={item.taskId === focusTaskId && (!item.removed || showRemoved)} refresh={refresh} register={register} openTask={openTask} openDay={openDay} openChat={openChat} hasActiveChat={Boolean(data.tasks.find(t => t.id === item.taskId)?.activeSession)} chatBusy={openingChat} />)}
+        {!items.some(i => !i.removed) && <p className="px-4 py-8 text-center text-sm text-muted-foreground">Nothing recorded for this day.</p>}
+        <AddTask key={date} taken={new Set(items.filter(i => !i.reportOnly).flatMap(i => i.taskId ?? []))} busy={busy} add={taskId => void action(() => rpc.call("dayAdd", { date, taskId, requestId: crypto.randomUUID() }))} />
+      </section>
+      {removed > 0 && <label className="flex items-center gap-2 px-1 text-xs text-muted-foreground"><input type="checkbox" checked={showRemoved} onChange={e => setRemovedDate(e.target.checked ? date : null)} /> Show removed ({removed})</label>}
+    </>}
+    {data && totals && <details className="rounded-xl border border-border px-4 py-3"><summary className="cursor-pointer text-sm text-muted-foreground">Planning, calendar and agent time</summary><div className="mt-4 space-y-4">
+      <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm"><div className="flex gap-2"><dt className="text-muted-foreground">Planned</dt><dd className="tabular-nums">{formatMinutes(totals.plannedMinutes)}</dd></div><div className="flex gap-2"><dt className="text-muted-foreground">Agent time and meetings</dt><dd className="tabular-nums">{formatMinutes(totals.actualMinutes)}</dd></div></dl>
+      {!week && <><DayPlannerControl key={date} date={date} beforeStart={flushAll} refreshDay={refresh} />
+        <DayParameters config={data.day.config} register={register} refresh={refresh} planned={data.day.totals.plannedMinutes} />
+        <CalendarStatus date={date} /></>}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><p className="min-w-48 flex-1">Agent time adds up completed runs, without approval and question waits. Your own reading and checking is not measured, so reported time is separate.{data.day.agentTime?.checkedAt ? ` Checked ${eventTime(data.day.agentTime.checkedAt, timeZone)}, tracking since ${data.day.agentTime.from}.` : ""}</p><Button size="sm" variant="outline" disabled={busy || data.day.agentTime?.running} onClick={() => void action(() => rpc.call("agentTimeSync", {}))}>Refresh agent time</Button>{data.day.agentTime?.errors.length ? <p role="alert" className="w-full whitespace-pre-wrap text-destructive">Some measurements could not be refreshed. Saved time is preserved. {data.day.agentTime.errors.join("\n")}</p> : null}</div>
+    </div></details>}
   </div></div>;
 }
 
@@ -406,5 +477,9 @@ export function TaskTimeSummary({ taskId, threadId, initialDate }: { taskId: str
     catch (e) { setMutationError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
-  return <section aria-label="Task time" className="rounded-xl border border-border p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-sm font-medium">Time across all days</h2><p className="mt-1 text-sm tabular-nums">Planned: {data ? formatMinutes(data.plannedMinutes) : "…"} · Actual: {data ? formatMinutes(data.actualMinutes) : "…"} · Reported: {data ? formatMinutes(data.reportedMinutes) : "…"}{data?.estimatedReported ? " (includes estimates)" : ""}</p></div><div className="flex flex-wrap gap-2"><Input type="date" aria-label="Schedule task for a date" className="w-40" value={date} onChange={e => setDate(e.target.value)} /><Button variant="outline" size="sm" disabled={busy} onClick={() => void plan()}><Icon name="Clock" />Log time</Button></div></div><ErrorText error={mutationError ?? error} /></section>;
+  return <section aria-label="Task time" className="space-y-2"><h2 className="text-sm font-medium">Time</h2>
+    <p className="text-sm tabular-nums">{data ? formatMinutes(data.reportedMinutes) : "…"} reported{data?.estimatedReported ? ", includes estimates" : ""}</p>
+    <p className="text-xs tabular-nums text-muted-foreground">Planned {data ? formatMinutes(data.plannedMinutes) : "…"} · agents {data ? formatMinutes(data.actualMinutes) : "…"}</p>
+    <div className="flex flex-wrap gap-2"><Input type="date" aria-label="Schedule task for a date" className="h-8 w-36" value={date} onChange={e => setDate(e.target.value)} /><Button variant="outline" size="sm" disabled={busy} onClick={() => void plan()}>Log time</Button></div>
+    <ErrorText error={mutationError ?? error} /></section>;
 }

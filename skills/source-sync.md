@@ -1,6 +1,6 @@
 # 247C work source updates
 
-The user starts Gmail, Slack and Jira collection through **247C → Check for updates**. All pending proposals are available in **247C → Proposals**, including proposed new tasks and session results. Opening the list or selecting proposals does not apply changes. Bulk acceptance is available only through the panel's `acceptInbox` RPC, not through an agent tool or CLI command.
+The user starts Gmail, Slack and Jira collection through **247C → Updates → Check for updates**. All pending proposals are available in **247C → Tasks** under **Needs you**, including proposed new tasks and session results. Opening the list or selecting proposals does not apply changes. Bulk acceptance is available only through the panel's `acceptInbox` RPC, not through an agent tool or CLI command.
 
 The user selects the analysis account and model in BB's native composer; the default analysis model is Codex Sol. A script exports sources using the locally configured Claude profile on the BB server, without running a model. Unavailable connectors are reported explicitly. Opening the screen does not run a model, and collection does not create task work sessions.
 

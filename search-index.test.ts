@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { fixture } from "./test-support.js";
 import { TaskSearch, searchExpression } from "./search-index.js";
 import { searchInputSchema, searchResultSchema } from "./search-contracts.js";
+import { firstMatch, textMatcher, wordForms } from "./search-words.js";
 import { readConversation } from "./conversation.js";
 
 const hosts: Awaited<ReturnType<typeof fixture>>[] = [];
@@ -49,6 +50,46 @@ it("treats operators and malicious input as text, keeps identifiers exact and bo
   for (const text of ['"', '*', '(', "'; DROP TABLE tasks; --", 'NEAR(export, 3)', 'export OR missing', 'title:export']) expect(() => searchResultSchema.parse(query(text))).not.toThrow();
   expect(query("export OR missing").total).toBe(0);
   expect(searchExpression('"annual rate" BK-812 выгруз')).toBe('"annual rate" AND "BK 812" AND "выгруз"*');
+});
+
+it("finds other forms of an unquoted word and keeps quoted phrases and identifiers exact", async () => {
+  const { f, query } = await setup();
+  f.repo.create({ title: "Продление визы", description: "Собрать документы для заказчика.", requestId: randomUUID() });
+  f.repo.create({ title: "Send the invoice", description: "", requestId: randomUUID() });
+  for (const text of ["виза", "визу", "визы", "продлению визой", "заказчики", "документ"]) expect(query(text).total, text).toBeGreaterThan(0);
+  expect(query("invoices").total).toBe(1);
+  expect(query('"визу"').total).toBe(0); expect(query('"invoices"').total).toBe(0);
+  expect(searchExpression("INV-100s")).toBe('"INV 100s"');
+  // Each form is a whole word, so a short stem does not pull in its neighbours.
+  f.repo.create({ title: "Визуал для визита", description: "Визарды и визуальная часть.", requestId: randomUUID() });
+  f.repo.create({ title: "Заказчик договорился", description: "", requestId: randomUUID() });
+  expect(query("визы", { scope: "tasks" }).hits.map(h => h.taskTitle)).toEqual(["Продление визы"]);
+  expect(query("договоры").total).toBe(0);
+});
+
+it.each([
+  ["список", "списки списка списков"], ["заявок", "заявка заявки"], ["заявки", "заявок"], ["настройки", "настроек"], ["настроек", "настройка"], ["столбцы", "столбец"],
+  ["уровни", "уровень"], ["письма", "писем"], ["статей", "статья статьи"], ["версии", "версия версий"], ["решение", "решений"], ["пользователи", "пользователь"],
+  ["последние", "последний последняя"], ["клиентские", "клиентский"], ["проверить", "проверил проверила"], ["companies", "company"], ["company", "companies"], ["addresses", "address"],
+])("treats %s and %s as the same word", (word, others) => {
+  expect(wordForms(word)).toEqual(expect.arrayContaining(others.split(" ")));
+});
+
+it("leaves words without other forms alone", () => {
+  for (const word of ["код", "еда", "SSL", "class", "status", "SO-1002"]) expect(wordForms(word), word).toEqual([]);
+});
+
+it("treats е and ё as the same letter in tasks and notes", async () => {
+  const { f, query } = await setup();
+  f.repo.create({ title: "Отчёт за квартал", description: "Счёт выставлен.", requestId: randomUUID() });
+  for (const text of ["отчет", "отчеты", "отчёт", "счета", "счетом"]) expect(query(text).total, text).toBe(1);
+  expect(["отчет", "отчеты", "счетов", "квартал счета"].map(text => textMatcher(text)("отчёт за квартал: счёт выставлен"))).toEqual([true, true, true, true]);
+});
+
+it("matches saved notes like the index and shows where they mention the query", () => {
+  const note = "визуал для визита, bk-812 и виза на rate  mismatch";
+  expect(['визы', '"визы"', "BK-812,", '"rate mismatch"', "визы отпуск", "(", ""].map(text => textMatcher(text)(note))).toEqual([true, false, true, true, false, false, false]);
+  expect(firstMatch("Визуал для визита и Виза", "визы")).toBe(20); expect(firstMatch("нет", "визы")).toBe(-1);
 });
 
 it("indexes saved conversation snapshots immediately, deduplicates continuations and excludes context and file reads", async () => {

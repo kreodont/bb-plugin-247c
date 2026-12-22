@@ -73,7 +73,7 @@ export function TaskSwitcher({ dotFor, updated }: { dotFor: (task: TaskCard) => 
               <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", dotFor(task))} />
               <span className="min-w-0 flex-1 truncate">{task.title}</span>
               {here && <span className="shrink-0 text-xs text-muted-foreground">Current</span>}
-              {task.pendingCount > 0 && <span className="shrink-0 rounded-full bg-orange-500/15 px-1.5 text-xs text-orange-700 dark:text-orange-300" title="Proposals awaiting a decision">{task.pendingCount}</span>}
+              {task.pendingCount > 0 && <span className="shrink-0 rounded-full bg-orange-500/15 px-1.5 text-xs text-orange-700 dark:text-orange-300" title="Waiting for your decision">{task.pendingCount}</span>}
               <span className="shrink-0 text-xs text-muted-foreground">{opening === task.id ? "Opening…" : task.activeThreadId ? updated(task.updatedAt) : "New chat"}</span>
             </button>
           </li>;

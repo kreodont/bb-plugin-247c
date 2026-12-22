@@ -273,6 +273,6 @@ it("keeps acceptance on screen and opens the next task chat only after a choice"
   await user.click(choices[0]); // The existing chat is listed before tasks without a chat.
   await waitFor(() => expect(overlay.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: next.workerThreadId }]));
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(calls);
-  await user.click(decision.getByRole("button", { name: "All proposals" }));
-  expect(p.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "proposals" } }]);
+  await user.click(decision.getByRole("button", { name: "All tasks" }));
+  expect(p.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "tasks" } }]);
 });

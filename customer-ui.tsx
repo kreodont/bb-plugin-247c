@@ -41,13 +41,13 @@ export function CustomerEditor({ taskId, revision, value, disabled, action }: {
     const timer = setTimeout(() => void saveRef.current(), 700);
     return () => clearTimeout(timer);
   }, [draft]);
-  return <section className="rounded-xl border border-border p-4">
+  return <section>
     <label htmlFor={`customer-${taskId}`} className="mb-2 block text-sm font-medium">Customer</label>
-    <Input id={`customer-${taskId}`} list={`customers-${taskId}`} aria-label="Customer" maxLength={200} value={draft} disabled={disabled || state === "saving"}
+    <Input className="h-8" id={`customer-${taskId}`} list={`customers-${taskId}`} aria-label="Customer" maxLength={200} value={draft} disabled={disabled || state === "saving"}
       placeholder="Not specified" onChange={event => { dirty.current = true; setDraft(event.target.value); setState("idle"); }}
       onBlur={() => void save()} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
     <datalist id={`customers-${taskId}`}>{choices.map(name => <option key={name} value={name} />)}</datalist>
-    <p className="mt-2 text-xs text-muted-foreground" role="status">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : state === "error" ? "Not saved. Your entry is kept." : "Saves automatically. Clear the field for no customer."}</p>
+    <p className="mt-1 text-xs text-muted-foreground empty:hidden" role="status">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : state === "error" ? "Not saved. Your entry is kept." : ""}</p>
     {state === "error" && <Button size="sm" variant="outline" className="mt-2" disabled={disabled} onClick={() => void save()}>Retry customer save</Button>}
   </section>;
 }

@@ -15,7 +15,8 @@ export function usePartSelection(id: string, parts: string[], disabled: boolean,
   };
   return {
     picked, all: picked.length === parts.length,
-    bar: <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+    // One part is all or nothing. The Accept and Reject buttons already say that.
+    bar: parts.length > 1 && <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3 text-xs text-muted-foreground">
       <span>Selected {picked.length} of {parts.length} parts</span>
       <Button data-c247-ux-action="proposal-select-all" variant="ghost" size="sm" disabled={disabled} onClick={() => change(new Set(picked.length === parts.length ? [] : parts))}>{picked.length === parts.length ? "Clear parts" : "Select all parts"}</Button>
       <p className="w-full">{note}</p>

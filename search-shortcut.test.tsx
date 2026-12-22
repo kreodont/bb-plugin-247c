@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { renderSlot, type RenderedSlot, type RenderSlotOptions } from "@get-bb/plugin-sdk/testing/app";
 import { SearchShortcut, searchAction, selectedSearchText } from "./search-shortcut.js";
-import { SearchPage, prepareSearch } from "./search-ui.js";
+import { prepareSearch } from "./search-ui.js";
 import { NavigationFrame, useNavigationGuard } from "./navigation.js";
 import { messageText } from "./thread-find.js";
 
@@ -25,7 +25,10 @@ function select(node: Node) {
   const range = document.createRange(); range.selectNodeContents(node);
   const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
 }
+const field = { name: "Search tasks, chats and notes" };
 const searchResult = { hits: [], total: 0, nextOffset: null, state: { documents: 0, pending: 0, threads: 0, indexedThreads: 0, unavailableThreads: 0, lastIndexedAt: null } };
+const searchRpc = { search: () => searchResult, knowledge: () => ({ entries: [], total: 0, nextOffset: null }) };
+const searchPage = () => mount(() => <NavigationFrame subPath="search" goTo={() => {}}><p>All tasks</p></NavigationFrame>, { rpc: searchRpc });
 
 const work = { context: { threadId: "thr_task", projectId: "proj_work" }, settings: { threadProjectId: "proj_work" } };
 function message(sequence: number, text: string, role = "assistant", threadId = "thr_task") {
@@ -209,7 +212,7 @@ it("gives an embedded conversation priority over desk search, including selected
   expect(timeline.mock.calls[0][0].threadId).toBe("thr_embedded");
   fireEvent.click(slot.getByRole("button", { name: /Assistant.*Beta/ }));
   expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: "thr_embedded", options: { messageSeq: 31, split: false } }]);
-  expect(slot.queryByRole("searchbox")).toBeNull();
+  expect(slot.getAllByRole("searchbox")).toEqual([slot.getByRole("searchbox", field)]);
 });
 
 it("keeps partial results visibly incomplete on invalid cursors, supports retry and can search all with the current query", async () => {
@@ -228,9 +231,10 @@ it("keeps partial results visibly incomplete on invalid cursors, supports retry 
   expect(slot.queryByRole("searchbox")).toBeNull();
   expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "search/thread/thr_task" } }]);
   slot.lifecycle.unmount(); mounts.pop();
-  const search = mount(() => <SearchPage />, { rpc: { search: () => searchResult } });
-  expect((search.getByRole("searchbox") as HTMLInputElement).value).toBe("visible");
-  await waitFor(() => expect(search.inspection.rpcCalls.length).toBe(1));
+  const search = searchPage();
+  expect((search.getByRole("searchbox", field) as HTMLInputElement).value).toBe("visible");
+  await search.findByText(/Nothing found for “visible”/);
+  expect(search.inspection.rpcCalls.map(call => call.method).sort()).toEqual(["knowledge", "search", "search"]);
 });
 
 it("opens global search with Shift+Command+F from a chat and keeps a return-to-thread route", async () => {
@@ -241,9 +245,9 @@ it("opens global search with Shift+Command+F from a chat and keeps a return-to-t
   expect(shortcut(text, true).defaultPrevented).toBe(true);
   expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "search/thread/thr_task" } }]);
   slot.lifecycle.unmount(); mounts.pop();
-  const search = mount(() => <SearchPage />, { rpc: { search: () => searchResult } });
-  expect((search.getByRole("searchbox") as HTMLInputElement).value).toBe("BK-812");
-  await waitFor(() => expect(search.inspection.rpcCalls).toContainEqual({ method: "search", input: { query: "BK-812", scope: "all", status: "all", offset: 0 } }));
+  const search = searchPage();
+  expect((search.getByRole("searchbox", field) as HTMLInputElement).value).toBe("BK-812");
+  await waitFor(() => expect(search.inspection.rpcCalls).toContainEqual({ method: "search", input: { query: "BK-812", scope: "all" } }));
   expect(JSON.stringify(localStorage)).not.toContain("BK-812");
 });
 
@@ -269,26 +273,24 @@ it("preserves editor and modal shortcuts", () => {
   expect(shortcut().defaultPrevented).toBe(false);
 });
 
-it("respects unsaved-edit guards and focuses Search again without leaving stale filters", async () => {
+it("respects unsaved-edit guards, focuses the field and searches for selected text", async () => {
   const guard = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true), goTo = vi.fn();
-  function Content() { useNavigationGuard(guard); return <SearchPage />; }
+  function Content() { useNavigationGuard(guard); return <><p>Review the invoice</p><button type="button">Page action</button></>; }
   prepareSearch("existing query");
-  const slot = mount(() => <><SearchShortcut /><NavigationFrame subPath="search" goTo={goTo}><Content /></NavigationFrame></>, { rpc: { search: () => searchResult } });
-  const input = slot.getByRole("searchbox") as HTMLInputElement;
-  const filter = slot.getByRole("combobox", { name: "Search in" });
-  fireEvent.change(filter, { target: { value: "messages" } }); filter.focus();
-  shortcut(filter);
+  const slot = mount(() => <><SearchShortcut /><NavigationFrame subPath="day/2026-10-02" goTo={goTo}><Content /></NavigationFrame></>, { rpc: searchRpc });
+  const input = slot.getByRole("searchbox", field) as HTMLInputElement, action = slot.getByRole("button", { name: "Page action" });
+  expect(input.value).toBe("");
+  action.focus(); shortcut(action);
+  // The previous words come back, ready to edit, even while the page must stay.
+  expect(document.activeElement).toBe(input); expect(input.value).toBe("existing query");
   await waitFor(() => expect(guard).toHaveBeenCalledOnce());
   expect(goTo).not.toHaveBeenCalled();
-  await waitFor(() => expect(slot.getByRole("button", { name: "Tasks" }).hasAttribute("disabled")).toBe(false));
-  shortcut(filter);
+  await waitFor(() => expect((slot.getByRole("button", { name: "System" }) as HTMLButtonElement).disabled).toBe(false));
+  action.focus(); shortcut(action);
   await waitFor(() => expect(goTo).toHaveBeenCalledWith("search"));
-  expect(document.activeElement).toBe(input);
-  expect(input.value).toBe("existing query");
-  expect((filter as HTMLSelectElement).value).toBe("all");
-  const text = slot.getByText("Tasks, dossier history and conversations, including closed tasks.");
+  const text = slot.getByText("Review the invoice");
   select(text); shortcut(text);
-  await waitFor(() => expect(input.value).toBe(text.textContent));
+  await waitFor(() => expect(input.value).toBe("Review the invoice"));
   expect(document.activeElement).toBe(input);
   expect(input.selectionStart).toBe(0); expect(input.selectionEnd).toBe(input.value.length);
 });

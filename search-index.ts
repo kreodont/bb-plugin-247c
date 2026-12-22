@@ -3,6 +3,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { Repository } from "./repository.js";
 import type { SearchHit, SearchInput, SearchResult } from "./search-contracts.js";
 import { searchInputSchema } from "./search-contracts.js";
+import { searchTerms, spellings, wordForms } from "./search-words.js";
 
 type TimelineRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["timeline"]>>["rows"][number];
 type IndexedThread = { thread_id: string; task_id: string; session_id: string; role: string; max_seq: number; cursor_json: string | null; target_seq: number; complete: number };
@@ -20,15 +21,14 @@ export function threadNotFound(error: unknown): boolean {
 }
 
 // FTS operators are never accepted from free text. Quotes mean a phrase;
-// identifiers stay exact, while ordinary unquoted words support a prefix.
+// identifiers stay exact, while an ordinary word also matches longer words that
+// start with it and its own other forms.
 export function searchExpression(query: string): string {
-  const terms: string[] = [];
-  for (const part of query.matchAll(/"([^"]*)"|([^\s"]+)/gu)) {
-    const value = part[1] ?? part[2], words = value.match(/[\p{L}\p{N}\p{M}]+/gu);
-    if (!words?.length) continue;
-    const prefix = part[1] === undefined && words.length === 1 && /^[\p{L}\p{M}]+$/u.test(value);
-    terms.push(`"${words.join(" ")}"${prefix ? "*" : ""}`);
-  }
+  const terms = searchTerms(query).map(({ text, word }) => {
+    if (!word) return `"${text.match(/[\p{L}\p{N}\p{M}]+/gu)!.join(" ")}"`;
+    const any = [...spellings(text).map(start => `"${start}"*`), ...wordForms(text).map(form => `"${form}"`)];
+    return any.length > 1 ? `(${any.join(" OR ")})` : any[0];
+  });
   if (terms.length > 32) throw new Error("Use at most 32 search terms.");
   return terms.join(" AND ");
 }

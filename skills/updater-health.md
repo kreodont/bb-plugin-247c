@@ -6,9 +6,9 @@ Native checks snapshot all tasks, including closed tasks used for duplicate dete
 
 247C can monitor an existing BB script automation independently of the collection script. Configure `sourceUpdaterProjectId` and `sourceUpdaterAutomationId` in the installation's private settings patch. Both default to blank. The monitor reads the Automations plugin's public API every 30 seconds, including while the 247C panel is closed. It never launches a model, changes the schedule, resumes paused work or approves proposals.
 
-The sidebar shows a red warning button when the automation is paused, its last meaningful run failed, a saved analysis batch needs attention, records await analysis, a check is stuck, or an expected run is missing. Clicking the warning opens **Work source updates**. Every 247C page retains a warning with the reason and time of the last successful run. The Updates page also shows healthy/running status and the next scheduled run.
+The sidebar shows a red warning button when the automation is paused, its last meaningful run failed, a saved analysis batch needs attention, records await analysis, a check is stuck, or an expected run is missing. Clicking the warning opens **Updates**. **Tasks** keeps the warning with its reason at the top, so an empty list is never mistaken for no work. The Updates page also shows healthy/running status, the last successful run and the next scheduled one.
 
-An app-wide notification appears even when another BB page is open. **Dismiss notification** acknowledges that incident in the browser and across its tabs; it does not remove the sidebar warning or panel banner. **Open update status** opens the details and acknowledges the popup. Recovery clears the acknowledgement, so a later incident can notify again. Notifications require an open BB window. This feature does not send email, chat messages or operating-system push notifications.
+An app-wide notification appears even when another BB page is open. **Dismiss notification** acknowledges that incident in the browser and across its tabs; it does not remove the sidebar warning or the one in **Tasks**. **Open sources** opens the details and acknowledges the popup. Recovery clears the acknowledgement, so a later incident can notify again. Notifications require an open BB window. This feature does not send email, chat messages or operating-system push notifications.
 
 The monitor uses the automation's actual cron expression and time zone, with a 20-minute grace period. A successfully completed evening run does not trigger an overnight or weekend warning. A missing evening run remains visible overnight. An active run gets its configured execution timeout plus one minute. Skipped/lock-collision ticks and a running retry do not clear an earlier failure. If the Automations API or schedule is unavailable, the monitor explicitly reports that health is unknown.
 
@@ -49,6 +49,6 @@ remain available for import recovery without another model call. Do not call
 start when the updater has no selected records. Retain the updater's run lock,
 schedule, source settings, incremental checkpoints and empty-run skipping.
 
-Updates shows the latest conversation and recent history. Opening a link is an
+Sources shows the latest conversation and recent history. Opening a link is an
 explicit user action. Follow-up discussion never changes the submitted result,
 recollects sources or applies proposals. These threads are retained for review.

@@ -25,41 +25,38 @@ async function setup(taskId?: string, supplied?: Awaited<ReturnType<typeof fixtu
   return { f, slot };
 }
 
-it("opens the inbox from the sidebar only while proposals await a decision", async () => {
+type Slot = Awaited<ReturnType<typeof setup>>["slot"];
+const needsYou = async (slot: Slot) => within(await slot.findByRole("region", { name: "Needs you" }));
+async function showDetails(slot: Slot, title: string) { fireEvent.click(await slot.findByRole("button", { name: `Show details: ${title}` })); }
+function pendingTitle(f: Awaited<ReturnType<typeof fixture>>) { return new SourceSyncStore(f.repo).pendingCandidates()[0]?.title ?? f.repo.list().tasks[0].title; }
+function expand(summary: HTMLElement) { const details = summary.closest("details")!; if (!details.open) { details.open = true; fireEvent(details, new Event("toggle")); } }
+
+it("opens the task list from every entry point, with pending decisions on top", async () => {
   const f = await fixture(), task = await f.create();
-  const empty = await setup("", f);
-  await waitFor(() => expect(empty.slot.inspection.navigateCalls).toEqual([
-    { method: "toPluginPanel", path: "desk", options: { subPath: "tasks", replace: true } },
-  ]));
-  empty.slot.lifecycle.unmount();
+  const quiet = await setup("", f);
+  await quiet.slot.findByText("Nothing needs you right now.");
+  expect(quiet.slot.getByRole("listitem", { name: task.title })).toBeTruthy();
+  quiet.slot.lifecycle.unmount();
   const proposal = f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft: {
     rationale: "New context to review", confidence: 1,
     changes: { summary: { value: "Updated context", evidenceRefs: [f.repo.detail(task.id).facts[0].id] } },
   } }, "test");
-  const pending = await setup("/thread/thr_origin", f);
-  await waitFor(() => expect(pending.slot.inspection.navigateCalls).toEqual([
-    { method: "toPluginPanel", path: "desk", options: { subPath: "proposals/thread/thr_origin", replace: true } },
-  ]));
+  // The sidebar opens the root. Older links name the pages this list replaced.
+  for (const path of ["", "tasks", "proposals", "reviews", "/thread/thr_origin"]) {
+    const { slot } = await setup(path, f);
+    expect((await needsYou(slot)).getByRole("listitem", { name: `Proposed changes: ${task.title}` })).toBeTruthy();
+    expect(slot.queryByText("Nothing needs you right now.")).toBeNull();
+    expect(slot.inspection.navigateCalls).toEqual([]);
+    expect(Boolean(slot.queryByRole("button", { name: "Return to thread" }))).toBe(path.includes("thread"));
+    slot.lifecycle.unmount();
+  }
   expect(f.repo.pendingTotal()).toBe(1);
-  pending.slot.lifecycle.unmount();
-  const tasks = await setup("tasks", f);
-  await tasks.slot.findByRole("heading", { name: "Tasks" });
-  expect(tasks.slot.inspection.navigateCalls).toEqual([]);
-  const inbox = await setup("proposals", f);
-  fireEvent.click(await inbox.slot.findByRole("button", { name: "All tasks" }));
-  expect(inbox.slot.inspection.navigateCalls).toEqual([
-    { method: "toPluginPanel", path: "desk", options: { subPath: "tasks" } },
-  ]);
-  tasks.slot.lifecycle.unmount(); inbox.slot.lifecycle.unmount();
   f.repo.reject(proposal.id);
-  const reviewed = await setup("", f);
-  await waitFor(() => expect(reviewed.slot.inspection.navigateCalls).toEqual([
-    { method: "toPluginPanel", path: "desk", options: { subPath: "tasks", replace: true } },
-  ]));
+  const reviewed = await setup("proposals", f);
+  await reviewed.slot.findByText("Nothing needs you right now.");
 });
 
-it.each(["list", "cards"])("creates an empty native thread directly from the %s task layout", async layout => {
-  localStorage.setItem("247c-task-layout", layout);
+it("creates an empty native thread directly from the task list", async () => {
   const f = await fixture(), task = await f.create();
   await f.harness.behavior.setSettings({ workProvider: "claude-work", workModel: "claude-opus-5[1m]" });
   const { slot } = await setup(undefined, f);
@@ -75,7 +72,6 @@ it.each(["list", "cards"])("creates an empty native thread directly from the %s 
   fireEvent.click(await slot.findByRole("button", { name: "Open chat" }));
   await waitFor(() => expect(slot.inspection.navigateCalls).toHaveLength(2));
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
-  localStorage.removeItem("247c-task-layout");
 });
 
 it.each(["open", "done"] as const)("opens a chat directly from the %s task dossier and keeps the task status", async status => {
@@ -90,7 +86,6 @@ it.each(["open", "done"] as const)("opens a chat directly from the %s task dossi
   const session = f.repo.sessions(task.id)[0];
   expect(slot.inspection.navigateCalls[0]).toEqual({ method: "toThread", threadId: session.workerThreadId });
   expect(f.repo.kernel.getTask(task.id).status).toBe(status);
-  expect(slot.getByRole("tab", { name: "Dossier" }).getAttribute("aria-selected")).toBe("true");
   expect(slot.queryByTestId("bb-new-thread-composer")).toBeNull();
   await slot.behavior.emitRealtime("desk-changed", {});
   fireEvent.click(await actions.findByRole("button", { name: "Open chat" }));
@@ -113,13 +108,12 @@ it("opens an in-progress review from the dossier without starting a competing ch
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(calls);
 });
 
-it("offers a next-task chooser after the inbox is cleared, without starting work until a task is chosen", async () => {
+it("switches to another task from the command without starting work until one is chosen", async () => {
   const f = await fixture({ settings: { workProvider: "claude-work", workModel: "claude-opus-5[1m]" } });
-  const task = await f.create();
-  const { slot } = await setup("proposals", f);
+  const task = await f.create(); hosts.push(f);
   const rpc = Object.fromEntries(Object.keys(rpcContract).map(name => [name, (input: unknown) => f.harness.behavior.callRpc(name, input)]));
   const overlay = renderSlot(app.appOverlays.find(s => s.id === "task-switcher")!, {}, { rpc }); mounts.push(overlay);
-  fireEvent.click(await slot.findByRole("button", { name: "Choose next task" }));
+  act(() => { window.dispatchEvent(new Event("c247-task-switcher")); });
   const list = await within(document.body).findByRole("listbox", { name: "Open tasks" });
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
   fireEvent.click(await within(list).findByRole("option"));
@@ -205,7 +199,7 @@ it("keeps a concurrent reported-time change and preserves the quick editor draft
   expect(header.inspection.navigateCalls).toHaveLength(0);
 });
 
-it("shows the saved source directly below the title across dossier tabs", async () => {
+it("shows the saved source directly below the title", async () => {
   const f = await fixture(); const { run } = await startSourceSync(f); const { input } = await sourceData(f, run);
   await submitSourceData(f, run, input);
   const candidate = new SourceSyncStore(f.repo).candidates()[0];
@@ -221,9 +215,7 @@ it("shows the saved source directly below the title across dossier tabs", async 
   expect(links[0].getAttribute("rel")).toBe("noopener noreferrer");
   expect(links[0].getAttribute("title")).toContain("Original task source");
   expect(slot.getByRole("heading", { name: task.title }).compareDocumentPosition(sources) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(sources.compareDocumentPosition(slot.getByRole("tablist", { name: "Task sections" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  fireEvent.click(slot.getByRole("tab", { name: "History" }));
-  expect(within(slot.getByRole("navigation", { name: "Task sources" })).getAllByRole("link")).toHaveLength(1);
+  expect(sources.compareDocumentPosition(slot.getByRole("region", { name: "Where things stand" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("expands additional saved sources and omits an empty source bar", async () => {
@@ -234,7 +226,7 @@ it("expands additional saved sources and omits an empty source bar", async () =>
   await slot.behavior.emitRealtime("desk-changed", {});
   const sources = await slot.findByRole("navigation", { name: "Task sources" });
   expect(within(sources).getAllByRole("link")).toHaveLength(3);
-  const more = within(sources).getByRole("button", { name: "+2 more" });
+  const more = within(sources).getByRole("button", { name: "All 5 sources" });
   expect(more.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(more);
   expect(within(sources).getAllByRole("link")).toHaveLength(5);
@@ -245,10 +237,12 @@ it("expands additional saved sources and omits an empty source bar", async () =>
 it.each(["work", "updates"])("opens the %s composer in the configured thread project", async page => {
   const f = await fixture(); const task = await f.create();
   await f.harness.behavior.setSettings({ threadProjectId: "proj_tasks", composerDefaults: JSON.stringify({ providerId: "claude-work", model: "claude-opus-5[1m]" }) });
-  const { slot } = await setup(page === "work" ? task.id : "updates", f);
-  const startControl = await slot.findByRole(page === "work" ? "tab" : "button", { name: page === "work" ? "Work" : "Custom check…" });
-  await waitFor(() => expect((startControl as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(startControl);
+  const { slot } = await setup(page === "work" ? `${task.id}/session/new` : "updates", f);
+  if (page === "updates") {
+    const start = await slot.findByRole("button", { name: "Custom check…" });
+    await waitFor(() => expect((start as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(start);
+  }
   const composer = await slot.findByTestId("bb-new-thread-composer");
   expect(composer.getAttribute("data-default-project-id")).toBe("proj_tasks");
   expect(JSON.parse(composer.getAttribute("data-default-environment")!)).toEqual({ type: "project-default" });
@@ -260,8 +254,7 @@ it.each(["work", "updates"])("opens the %s composer in the configured thread pro
 
 it("leaves new work account and model selection to BB when no local defaults are configured", async () => {
   const f = await fixture(); const task = await f.create();
-  const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Work" }));
+  const { slot } = await setup(`${task.id}/session/new`, f);
   const composer = await slot.findByTestId("bb-new-thread-composer");
   expect(composer.getAttribute("data-default-provider-id")).toBe("");
   expect(composer.getAttribute("data-default-model")).toBe("");
@@ -272,8 +265,7 @@ it("submits the displayed corporate Opus selection explicitly to BB", async () =
   const f = await fixture(); const task = await f.create();
   await f.harness.behavior.setSettings({ threadProjectId: "proj_tasks", composerDefaults: JSON.stringify({ providerId: "claude-work", model: "claude-opus-5[1m]" }) });
   f.harness.inspection.sdk.stub("projects.get", () => ({ id: "proj_tasks", kind: "standard", sources: [{ type: "local_path", hostId: "host_test", path: "/work", isDefault: true }] }));
-  const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Work" }));
+  const { slot } = await setup(`${task.id}/session/new`, f);
   await slot.findByTestId("bb-new-thread-composer");
   fireEvent.change(slot.getByTestId("bb-new-thread-composer-input"), { target: { value: "Continue the task" } });
   fireEvent.click(slot.getByTestId("bb-new-thread-composer-submit"));
@@ -284,83 +276,66 @@ it("submits the displayed corporate Opus selection explicitly to BB", async () =
   });
 });
 
-it("reviews new tasks and existing task updates together and accepts the selected list", async () => {
+it("reviews new tasks and existing task updates together and accepts them at once", async () => {
   const f = await fixture(); const task = await f.create();
   const { run } = await startSourceSync(f); const { input } = await sourceData(f, run, task.id);
   const fresh = structuredClone(input.suggestions[0]); fresh.taskId = null; fresh.title = "Новая просьба из письма";
   input.suggestions.push(fresh); await submitSourceData(f, run, input);
-  const { slot } = await setup("proposals", f);
-  await slot.findByRole("heading", { name: "Proposals · 2" });
+  const { slot } = await setup("tasks", f);
+  const inbox = await needsYou(slot);
+  expect(inbox.getByText("2")).toBeTruthy();
   expect(f.repo.list().total).toBe(1); expect(f.repo.list().pendingTotal).toBe(2);
-  expect(slot.getByText("New task")).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  expect(inbox.getByRole("listitem", { name: `New task: ${fresh.title}` })).toBeTruthy();
+  await showDetails(slot, input.suggestions[0].title);
   expect(slot.getAllByText("After").length).toBeGreaterThan(0);
   expect(slot.getAllByText("Before").length).toBeGreaterThan(0);
-  expect((slot.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement).checked).toBe(true);
-  expect(slot.getByText("Selected: 2 · new tasks: 1")).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: "Accept selected · 2" }));
-  await slot.findByText("Accepted: 2.");
-  await slot.findByRole("heading", { name: "Everything reviewed" });
+  fireEvent.click(slot.getByRole("button", { name: "Accept all · 2" }));
+  await slot.findByText("Nothing needs you right now.");
   expect(f.repo.list().total).toBe(2); expect(f.repo.pendingTotal()).toBe(0);
   expect(slot.inspection.rpcCalls.filter(c => c.method === "acceptInbox")).toHaveLength(1);
-  expect(slot.inspection.navigateCalls).toHaveLength(0);
-  const accepted = within(await slot.findByRole("region", { name: "Recently accepted tasks" }));
-  expect(accepted.getAllByRole("listitem")).toHaveLength(2);
-  fireEvent.click(accepted.getByRole("button", { name: `Open task: ${task.title}` }));
-  expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: task.id } }]);
-  slot.lifecycle.unmount();
-  const returned = await setup("proposals", f);
-  const retained = within(await returned.slot.findByRole("region", { name: "Recently accepted tasks" }));
-  expect(retained.getAllByRole("listitem")).toHaveLength(2);
-  expect(retained.getByRole("button", { name: `Open task: ${fresh.title}` })).toBeTruthy();
-  expect(returned.slot.inspection.rpcCalls.filter(c => c.method === "acceptInbox")).toHaveLength(0);
+  // Accepted work stays in view: it moves down into the list of tasks.
+  expect(slot.getByRole("listitem", { name: task.title })).toBeTruthy();
+  fireEvent.click(within(slot.getByRole("listitem", { name: fresh.title })).getByRole("button", { name: fresh.title }));
+  expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: f.repo.list().tasks.find(t => t.title === fresh.title)!.id } }]);
 });
 
-it.each([false, true])("opens a recently accepted task's chat directly (existing: %s)", async existing => {
-  const f = await fixture(), task = await f.create();
-  await f.harness.behavior.setSettings({ workProvider: "claude-work", workModel: "claude-opus-5[1m]" });
-  const proposal = f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft: { rationale: "Update context", confidence: 1, changes: { summary: { value: "Reviewed", evidenceRefs: [f.repo.detail(task.id).facts[0].id] } } } }, "test");
-  await f.harness.behavior.callRpc("accept", { proposalId: proposal.id, revision: task.revision });
-  if (existing) await f.harness.behavior.callRpc("openChat", { taskId: task.id, requestId: randomUUID() });
-  const { slot } = await setup("proposals", f);
-  const accepted = within(await slot.findByRole("region", { name: "Recently accepted tasks" }));
-  expect(accepted.getByRole("button", { name: `Open task: ${task.title}` })).toBeTruthy();
-  const chat = accepted.getByRole("button", { name: `Open chat: ${task.title}` });
+it("keeps closed tasks one click away and reports what closed today", async () => {
+  const f = await fixture({ settings: { workProvider: "claude-work", workModel: "claude-opus-5[1m]" } }), task = await f.create();
+  const ref = f.repo.note({ taskId: task.id, revision: task.revision, kind: "progress", text: "The request is complete.", requestId: randomUUID() }).id;
+  const revision = f.repo.kernel.getTask(task.id).revision;
+  const proposal = f.repo.propose({ taskId: task.id, revision, requestId: randomUUID(), draft: { rationale: "The request is complete", confidence: 1, changes: { status: { value: "done", evidenceRefs: [ref] } } } }, "test");
+  await f.harness.behavior.callRpc("accept", { proposalId: proposal.id, revision });
+  const { slot } = await setup(undefined, f);
+  const summary = await slot.findByText("1 in the last 24 hours");
+  expect(slot.queryByRole("listitem", { name: task.title })).toBeNull();
+  expect(slot.inspection.rpcCalls.some(call => call.method === "list" && (call.input as { history: boolean }).history)).toBe(false);
+  expand(summary);
+  const row = within(await slot.findByRole("listitem", { name: task.title }));
+  expect(row.getByText(/^Done/)).toBeTruthy();
+  const chat = row.getByRole("button", { name: "New chat" });
   fireEvent.click(chat); fireEvent.click(chat);
   await waitFor(() => expect(slot.inspection.navigateCalls).toHaveLength(1));
-  const session = f.repo.sessions(task.id)[0];
-  expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: session.workerThreadId }]);
-  expect(f.repo.sessions(task.id)).toHaveLength(1);
+  expect(slot.inspection.navigateCalls).toEqual([{ method: "toThread", threadId: f.repo.sessions(task.id)[0].workerThreadId }]);
+  expect(f.repo.kernel.getTask(task.id).status).toBe("done");
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
-  expect(slot.inspection.rpcCalls.filter(c => c.method === "openChat")).toHaveLength(1);
 });
 
-it("preserves unchecked proposals across refreshes and filters and accepts only the visible selection", async () => {
+it("accepts one change and leaves the others pending", async () => {
   const f = await fixture(), task = await f.create();
   const { run } = await startSourceSync(f), { input } = await sourceData(f, run, task.id);
   const fresh = structuredClone(input.suggestions[0]); fresh.taskId = null; fresh.title = "New request";
   input.suggestions.push(fresh); await submitSourceData(f, run, input);
-  const { slot } = await setup("proposals", f);
-  const updateName = `Select: ${input.suggestions[0].title}`;
-  const update = await slot.findByRole("checkbox", { name: updateName }) as HTMLInputElement;
-  expect(update.checked).toBe(true);
-  fireEvent.click(update);
-  await slot.behavior.emitRealtime("desk-changed", {});
-  await waitFor(() => expect(slot.inspection.rpcCalls.filter(c => c.method === "proposalInbox").length).toBeGreaterThan(1));
-  expect((slot.getByRole("checkbox", { name: updateName }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(slot.getByRole("button", { name: "Task updates · 1" }));
-  expect(slot.getByText("Selected: 0")).toBeTruthy();
-  fireEvent.click(slot.getByRole("checkbox", { name: "Select all" }));
-  expect((slot.getByRole("checkbox", { name: updateName }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(slot.getByRole("button", { name: "New tasks · 1" }));
-  fireEvent.click(slot.getByRole("button", { name: "Accept selected · 1" }));
-  await slot.findByText("Accepted: 1.");
-  expect(f.repo.pendingTotal()).toBe(1);
+  const { slot } = await setup("tasks", f);
+  const accept = await slot.findByRole("button", { name: "Accept: New request" });
+  fireEvent.click(accept); fireEvent.click(accept);
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(1));
+  await waitFor(() => expect(slot.queryByRole("button", { name: "Accept: New request" })).toBeNull());
   expect(f.repo.detail(task.id).projection.nextStep).toBeNull();
+  expect(slot.getByRole("button", { name: `Accept: ${input.suggestions[0].title}` })).toBeTruthy();
   expect(slot.inspection.rpcCalls.filter(c => c.method === "acceptInbox")).toHaveLength(1);
 });
 
-it("selects newly arriving proposals while retaining manual deselections and skips conflicting alternatives", async () => {
+it("leaves conflicting alternatives for a deliberate choice when accepting everything", async () => {
   const f = await fixture();
   const propose = (title: string) => {
     const task = f.repo.create({ title, description: "Context", requestId: randomUUID() });
@@ -371,19 +346,19 @@ it("selects newly arriving proposals while retaining manual deselections and ski
   propose("First task");
   const { task, draft } = propose("Conflicting task");
   f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft }, "test");
-  const { slot } = await setup("proposals", f);
-  fireEvent.click(await slot.findByRole("checkbox", { name: "Select: First task" }));
-  expect(slot.getAllByRole("checkbox", { name: "Select: Conflicting task" }).every(box => !(box as HTMLInputElement).checked)).toBe(true);
+  const { slot } = await setup("tasks", f);
+  expect(await slot.findAllByRole("button", { name: "Accept: Conflicting task" })).toHaveLength(2);
+  expect(slot.queryByRole("button", { name: /Accept all/ })).toBeNull();
   propose("New arrival");
   await slot.behavior.emitRealtime("desk-changed", {});
-  expect((await slot.findByRole("checkbox", { name: "Select: New arrival" }) as HTMLInputElement).checked).toBe(true);
-  expect((slot.getByRole("checkbox", { name: "Select: First task" }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(slot.getAllByRole("checkbox", { name: "Select: Conflicting task" })[0]);
-  expect((slot.getAllByRole("checkbox", { name: "Select: Conflicting task" })[1] as HTMLInputElement).disabled).toBe(true);
-  expect(f.repo.pendingTotal()).toBe(4);
+  fireEvent.click(await slot.findByRole("button", { name: "Accept all · 2" }));
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(2));
+  expect(f.repo.detail(task.id).projection.summary).toBeNull();
+  fireEvent.click((await slot.findAllByRole("button", { name: "Accept: Conflicting task" }))[0]);
+  await waitFor(() => expect(f.repo.detail(task.id).projection.summary).toBe("Summary"));
 });
 
-it("selects each new inbox page without accepting proposals from another page", async () => {
+it("accepts only the decisions on screen and can move past them", async () => {
   const f = await fixture();
   for (let index = 0; index < 51; index++) {
     const task = f.repo.create({ title: `Page task ${index}`, description: "Context", requestId: randomUUID() });
@@ -391,41 +366,37 @@ it("selects each new inbox page without accepting proposals from another page", 
       rationale: "Update", confidence: 1, changes: { summary: { value: "Summary", evidenceRefs: [f.repo.detail(task.id).facts[0].id] } },
     } }, "test");
   }
-  const { slot } = await setup("proposals", f);
-  await slot.findByRole("button", { name: "Accept selected · 50" });
-  fireEvent.click(slot.getByRole("checkbox", { name: "Select all on this page" }));
-  expect(slot.getByText("Selected: 0")).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: "Next page" }));
-  fireEvent.click(await slot.findByRole("button", { name: "Accept selected · 1" }));
-  await slot.findByText("Accepted: 1.");
-  await waitFor(() => expect(slot.getByText("Selected: 0")).toBeTruthy());
-  expect(f.repo.pendingTotal()).toBe(50);
+  const { slot } = await setup("tasks", f);
+  await slot.findByRole("button", { name: "Accept all · 50" });
+  expect(slot.getByText("1 more decision after these")).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: "Show next" }));
+  await slot.findByText("The last pending decisions");
+  fireEvent.click(await slot.findByRole("button", { name: /^Accept: Page task/ }));
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(50));
+  // An empty page returns to the decisions that remain.
+  await slot.findByRole("button", { name: "Accept all · 50" });
 });
 
-it("counts new-task suggestions in the More menu before a task exists", async () => {
+it("shows suggested tasks before any task exists", async () => {
   const f = await fixture(); const { run } = await startSourceSync(f); const { input } = await sourceData(f, run); await submitSourceData(f, run, input);
   const { slot } = await setup(undefined, f);
-  await slot.findByRole("heading", { name: "Tasks" });
-  fireEvent.click(slot.getByText("More"));
-  const button = await slot.findByRole("button", { name: "Proposals · 1" });
-  fireEvent.click(button);
-  expect(JSON.stringify(slot.inspection.navigateCalls)).toContain('"proposals"');
+  expect((await needsYou(slot)).getByRole("listitem", { name: `New task: ${input.suggestions[0].title}` })).toBeTruthy();
+  expect(slot.queryByText("No open tasks")).toBeNull();
   expect(f.repo.list().total).toBe(0);
 });
 
-it("keeps session proposals in the same inbox and excludes stale entries from select all", async () => {
+it("keeps session proposals in the same list and never accepts a stale one", async () => {
   const f = await fixture(); const task = await f.create(); const dossier = f.repo.kernel.getDossier(task.id);
   f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft: { rationale: "Уточнить сводку", confidence: 1, changes: { summary: { value: dossier.facts[0].text, evidenceRefs: [dossier.facts[0].id] } } } }, "test");
   f.repo.db.prepare("UPDATE tasks SET revision=revision+1 WHERE id=?").run(task.id);
   const { run } = await startSourceSync(f); const { input } = await sourceData(f, run); await submitSourceData(f, run, input);
-  const { slot } = await setup("proposals", f);
-  await slot.findByRole("heading", { name: "Proposals · 2" });
-  expect(slot.getByRole("button", { name: "Dossiers and sessions · 1" })).toBeTruthy();
-  expect((slot.getByRole("checkbox", { name: `Select: ${task.title}` }) as HTMLInputElement).disabled).toBe(true);
-  expect((slot.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(slot.getByRole("button", { name: "Accept selected · 1" }));
-  await slot.findByText("Accepted: 1.");
-  expect(f.repo.pendingTotal()).toBe(1);
+  const { slot } = await setup("tasks", f);
+  const stale = within((await needsYou(slot)).getByRole("listitem", { name: `Proposed changes: ${task.title}` }));
+  expect((stale.getByRole("button", { name: `Accept: ${task.title}` }) as HTMLButtonElement).disabled).toBe(true);
+  expect(stale.getByText(/The dossier changed/)).toBeTruthy();
+  expect(slot.queryByRole("button", { name: /Accept all/ })).toBeNull();
+  fireEvent.click(slot.getByRole("button", { name: `Accept: ${input.suggestions[0].title}` }));
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(1));
   expect(f.repo.kernel.getDossier(task.id).projection.summary).toBeNull();
 });
 
@@ -435,8 +406,7 @@ it.each(["task", "inbox"])("refreshes a priority-only conflict directly in the %
     changes: { summary: { value: "Verified result", evidenceRefs: [fact.id] } } } }, "test");
   f.repo.classify({ taskId: task.id, revision: 0, urgent: false, important: true });
   const { slot } = await setup(location === "task" ? task.id : "proposals", f);
-  if (location === "task") fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
-  else { await slot.findByRole("heading", { name: "Proposals · 1" }); fireEvent.click(slot.getByRole("button", { name: "Expand all" })); }
+  if (location === "inbox") await showDetails(slot, pendingTitle(f));
   fireEvent.click(await slot.findByRole("button", { name: "Refresh proposal" }));
   await waitFor(() => expect(f.repo.kernel.getProposal(old.id).status).toBe("rejected"));
   expect(f.repo.detail(task.id).projection.summary).toBeNull();
@@ -452,7 +422,6 @@ it("requires a current-task review before replacing a conflicting proposal and k
     changes: { summary: { value: "Updated result", evidenceRefs: [fact.id] }, important: { value: false, evidenceRefs: [fact.id] } } } }, "test");
   f.repo.classify({ taskId: task.id, revision: 0, urgent: false, important: true });
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   fireEvent.click(await slot.findByRole("button", { name: "Review current task" }));
   expect((slot.getByRole("button", { name: "Save updated proposal" }) as HTMLButtonElement).disabled).toBe(true);
   expect(slot.getByText("Urgent: No · Important: Yes")).toBeTruthy();
@@ -471,11 +440,10 @@ it("requires a current-task review before replacing a conflicting proposal and k
   expect(slot.inspection.rpcCalls.find(call => call.method === "refreshProposal")?.input).toMatchObject({ reviewed: true, parts: ["field:summary"] });
 });
 
-it("labels the desk navigation Updates and does not launch a check while navigating", async () => {
+it("reaches source checks from the header without launching one", async () => {
   const { f, slot } = await setup();
-  fireEvent.click(await slot.findByText("More"));
-  fireEvent.click(await slot.findByRole("button", { name: "Updates" }));
-  expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } });
+  fireEvent.click(await slot.findByRole("button", { name: /^Updates/ }));
+  await waitFor(() => expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "updates" } }));
   expect(slot.queryByRole("button", { name: "Check for updates" })).toBeNull();
   expect(new SourceSyncStore(f.repo).state().runs).toHaveLength(0);
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
@@ -547,7 +515,6 @@ it("shows source proposals with before/after, quotes and explicit acceptance in 
   const { run } = await startSourceSync(f); const { input, quote } = await sourceData(f, run, task.id);
   await submitSourceData(f, run, input);
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   expect(await slot.findByText("Task update")).toBeTruthy();
   expect(slot.getAllByText("Before")).toHaveLength(3);
   expect(slot.getAllByText("After")).toHaveLength(3);
@@ -564,12 +531,18 @@ it("disables stale source proposals and shows source failures without a successf
   Object.assign(input.reports[1], { status: "unavailable", detail: "Slack требует входа", callRefs: [], paginationComplete: false, linkedTasksChecked: false });
   await submitSourceData(f, run, input);
   f.repo.note({ taskId: task.id, revision: task.revision, kind: "description", text: "Новый контекст", requestId: randomUUID() });
-  const { slot } = await setup("updates", f);
-  const accept = await slot.findByRole("button", { name: "Accept update" });
+  const page = await setup(task.id, f);
+  const accept = await page.slot.findByRole("button", { name: "Accept update" });
   expect((accept as HTMLButtonElement).disabled).toBe(true);
-  expect(slot.getByText("Unavailable")).toBeTruthy();
+  expect(page.slot.getByText(/The task changed after this proposal was prepared/)).toBeTruthy();
+  const { slot } = await setup("updates", f);
+  expect(await slot.findByText("Unavailable")).toBeTruthy();
   expect(slot.getAllByText(/Slack требует входа/)).toHaveLength(2); // Source card and persistent health warning.
-  expect(slot.getByText(/The task changed after this proposal was prepared/)).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: "Show in Tasks" }));
+  expect(slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: "tasks" } }]);
+  // The task list repeats the failure, because missing sources mean missing work.
+  const home = await setup("tasks", f);
+  expect((await needsYou(home.slot)).getByRole("listitem", { name: "Source updater status" }).textContent).toContain("Slack требует входа");
 });
 
 function setupThread(f: Awaited<ReturnType<typeof fixture>>, threadId: string, isCompactViewport = false, action: "task" | "session" | "reported" | "source" = "session") {
@@ -599,7 +572,8 @@ it("opens the primary source directly from full and compact headers and follows 
   const next = "https://example.atlassian.net/browse/APP-42";
   f.repo.kernel.appendFact({ taskId: task.id, kind: "description", text: "Related issue", source: "imported", sourceRef: next });
   const { slot } = await setup(task.id, f);
-  const button = await within(slot.container).findByRole("button", { name: `Make primary source: Jira · APP-42 (${next})` });
+  fireEvent.click(await within(slot.container).findByRole("button", { name: "Manage" }));
+  const button = within(slot.container).getByRole("button", { name: `Make primary source: Jira · APP-42 (${next})` });
   const revision = f.repo.kernel.getTask(task.id).revision;
   fireEvent.click(button);
   await waitFor(() => expect(f.repo.detail(task.id).primarySource?.url).toBe(next));
@@ -724,7 +698,7 @@ it("opens today's existing row from the reported button, focuses time and return
   const item = days.add({ date: "2026-09-15", taskId: task.id, plannedMinutes: 45, reportedMinutes: 20, requestId: randomUUID() });
   const before = f.repo.detail(task.id), history = days.history(item.id);
   const header = setupThread(f, threadId, true, "reported");
-  const button = await header.findByRole("button", { name: "Reported today: 1h 30m. Open Day Plan" });
+  const button = await header.findByRole("button", { name: "Reported today: 1h 30m. Open Time" });
   vi.setSystemTime(new Date("2026-09-14T21:00:01Z"));
   fireEvent.click(button);
   const path = `day/2026-09-15/task/${task.id}/thread/${threadId}`;
@@ -751,7 +725,7 @@ it("adds a missing day row only on clicking reported time and prevents repeated 
   await f.harness.behavior.callRpc("start", { ...f.startInput(task.id, task.revision), criteria: [] });
   const threadId = f.repo.sessions(task.id)[0].workerThreadId!, before = f.repo.detail(task.id);
   const header = setupThread(f, threadId, false, "reported");
-  const button = await header.findByRole("button", { name: "Reported today: —. Open Day Plan" });
+  const button = await header.findByRole("button", { name: "Reported today: —. Open Time" });
   expect(days.taskItem(task.id, "2026-09-15")).toBeNull();
   fireEvent.click(button); fireEvent.click(button);
   await waitFor(() => expect(header.inspection.navigateCalls).toHaveLength(1));
@@ -774,7 +748,7 @@ it("opens a concurrently added row or a saved row with a lost response without o
     await call("start", { ...f.startInput(task.id, task.revision), criteria: [] });
     const threadId = f.repo.sessions(task.id)[0].workerThreadId!;
     const header = setupThread(f, threadId, false, "reported");
-    const button = await header.findByRole("button", { name: "Reported today: —. Open Day Plan" });
+    const button = await header.findByRole("button", { name: "Reported today: —. Open Time" });
     const spy = vi.spyOn(f.harness.behavior, "callRpc").mockImplementation(async (method, input) => {
       if (method === "dayAdd") {
         if (lostResponse) { await call(method, input); throw new Error("Response lost"); }
@@ -797,7 +771,7 @@ it("allows retry after a failed day addition and ignores a late response after l
   await f.harness.behavior.callRpc("start", { ...f.startInput(task.id, task.revision), criteria: [] });
   const threadId = f.repo.sessions(task.id)[0].workerThreadId!;
   const header = setupThread(f, threadId, false, "reported");
-  const button = await header.findByRole("button", { name: "Reported today: —. Open Day Plan" }) as HTMLButtonElement;
+  const button = await header.findByRole("button", { name: "Reported today: —. Open Time" }) as HTMLButtonElement;
   const call = f.harness.behavior.callRpc.bind(f.harness.behavior);
   const spy = vi.spyOn(f.harness.behavior, "callRpc").mockImplementation((method, input) => {
     if (method === "dayAdd") return Promise.reject(new Error("Temporarily offline"));
@@ -942,8 +916,8 @@ it("keeps the conversation open after a failed finish and lets the user retry", 
 
 it("starts with an empty desk, creates a real task, and navigates to its dossier", async () => {
   const { f, slot } = await setup();
-  await slot.findByText("A place for what matters");
-  fireEvent.click(slot.getByRole("button", { name: "Add your first task" }));
+  await slot.findByText("No open tasks");
+  fireEvent.click(slot.getByRole("button", { name: "Add a task" }));
   fireEvent.change(slot.getByLabelText("What result do you need?"), { target: { value: "Подготовить план" } });
   fireEvent.change(slot.getByLabelText(/What should we know/), { target: { value: "Три этапа" } });
   fireEvent.click(slot.getByRole("button", { name: "Create task" }));
@@ -953,56 +927,61 @@ it("starts with an empty desk, creates a real task, and navigates to its dossier
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
 });
 
-it("refreshes from another window's event and shows explicit unknown priority separately", async () => {
+it("refreshes from another window's event and marks only a complete priority", async () => {
   const { f, slot } = await setup();
-  await slot.findByText("A place for what matters");
+  await slot.findByText("No open tasks");
   const task = await f.create();
   await f.harness.behavior.callRpc("classify", { taskId: task.id, revision: 0, urgent: true, important: null });
   await slot.behavior.emitRealtime("desk-changed", {});
-  await slot.findByText("Подготовить план");
-  fireEvent.click(slot.getByRole("button", { name: /Classify/ }));
-  expect(slot.getByText("Подготовить план")).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: /Do now/ }));
-  await slot.findByText("Nothing here yet");
+  const row = within(await slot.findByRole("listitem", { name: "Подготовить план" }));
+  expect(row.queryByRole("img")).toBeNull();
+  await f.harness.behavior.callRpc("classify", { taskId: task.id, revision: 1, urgent: true, important: true });
+  await slot.behavior.emitRealtime("desk-changed", {});
+  await waitFor(() => expect(row.getByRole("img", { name: "Urgent and important" })).toBeTruthy());
 });
 
 it("keeps a failed note draft, then saves it against the refreshed dossier", async () => {
   const f = await fixture(); const task = await f.create();
   const { slot } = await setup(task.id, f);
-  await slot.findByText("Where things stand");
-  fireEvent.change(slot.getByLabelText("Add context"), { target: { value: "Моя новая запись" } });
+  await slot.findByRole("region", { name: "Where things stand" });
+  fireEvent.click(slot.getByRole("button", { name: "Add a note" }));
+  fireEvent.change(slot.getByLabelText("New note"), { target: { value: "Моя новая запись" } });
   await f.harness.behavior.callRpc("note", { taskId: task.id, revision: task.revision, kind: "description", text: "Из другого окна", requestId: randomUUID() });
-  fireEvent.click(slot.getByRole("button", { name: "Save record" }));
+  fireEvent.click(slot.getByRole("button", { name: "Save note" }));
   await slot.findByRole("alert");
-  expect((slot.getByLabelText("Add context") as HTMLTextAreaElement).value).toBe("Моя новая запись");
+  expect((slot.getByLabelText("New note") as HTMLTextAreaElement).value).toBe("Моя новая запись");
   await slot.findByText("Из другого окна");
-  fireEvent.click(slot.getByRole("button", { name: "Save record" }));
+  fireEvent.click(slot.getByRole("button", { name: "Save note" }));
   await slot.findByText("Моя новая запись");
-  expect((slot.getByLabelText("Add context") as HTMLTextAreaElement).value).toBe("");
+  await waitFor(() => expect(slot.queryByLabelText("New note")).toBeNull());
 });
 
 it("shows the proposed value and evidence before accepting a change", async () => {
   const f = await fixture(); const task = await f.create(); const dossier = await f.detail(task.id);
   const proposal = f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft: { rationale: "Сводка из фактов", confidence: 1, changes: { summary: { value: dossier.facts[0].text, evidenceRefs: [dossier.facts[0].id] } } } }, "test");
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   await slot.findByText("Proposed");
   expect(slot.getByText("Before")).toBeTruthy();
   expect(slot.getByText(/Supporting evidence/)).toBeTruthy();
   expect((await f.detail(task.id)).projection.summary).toBeNull();
   fireEvent.click(slot.getByRole("button", { name: "Accept changes" }));
-  await slot.findByText("Everything reviewed");
+  await waitFor(() => expect(slot.queryByRole("region", { name: "Waiting for your decision" })).toBeNull());
   expect((await f.detail(task.id)).projection.summary).toBe(dossier.facts[0].text);
   expect(slot.inspection.rpcCalls).toContainEqual({ method: "accept", input: { proposalId: proposal.id, revision: task.revision } });
 });
 
-it("resumes an unfinished blocked conversation from Work in its existing thread", async () => {
+it("resumes an unfinished blocked conversation from its details in the existing thread", async () => {
   const f = await fixture(); const task = await f.create();
   await f.harness.behavior.callRpc("start", { ...f.startInput(task.id, task.revision), criteria: [] });
   const session = f.repo.sessions(task.id)[0];
   f.repo.saveSession({ ...session, status: "blocked", error: "fetch failed" });
-  const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Work" }));
+  const overview = await setup(task.id, f);
+  const chats = within(await overview.slot.findByRole("region", { name: "Chats" }));
+  expect(chats.getByText("fetch failed")).toBeTruthy();
+  fireEvent.click(chats.getByRole("button", { name: "Details" }));
+  expect(overview.slot.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: `${task.id}/session/${session.id}` } }]);
+  overview.slot.lifecycle.unmount();
+  const { slot } = await setup(`${task.id}/session/${session.id}`, f);
   expect(await slot.findByText("fetch failed")).toBeTruthy();
   fireEvent.click(await slot.findByRole("button", { name: "Resume chat" }));
   await slot.findByRole("button", { name: "Finish session" });
@@ -1017,8 +996,7 @@ it("resumes an unfinished blocked conversation from Work in its existing thread"
 it("opens an ordinary conversation from BB's native composer and finishes only by button", async () => {
   const f = await fixture(); const task = await f.create();
   await f.harness.behavior.setSettings({ workProvider: "claude-work", workModel: "claude-opus-5[1m]" });
-  const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Work" }));
+  const { slot } = await setup(`${task.id}/session/new`, f);
   const composer = await slot.findByTestId("bb-new-thread-composer");
   expect(composer.getAttribute("data-default-model")).toBe("claude-opus-5[1m]");
   expect(slot.queryByLabelText("Done when…")).toBeNull();
@@ -1057,7 +1035,6 @@ it("shows task completion explicitly, applies it once, and offers a reopening pr
   const source = f.repo.transcript(session.id)!.messages.find((m) => m.text === report)!;
   await f.idle(f.repo.session(session.id).reviewerThreadId!, { rationale: "Предлагается завершить задачу по результатам перепроверки.", facts: [{ kind: "progress", text: report, citations: [{ messageRef: source.ref, quote: report }] }], changes: { status: { value: "done", evidenceRefs: ["fact:0"] } }, knowledge: [] });
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   expect(await slot.findByRole("heading", { name: "Task status" })).toBeTruthy();
   expect(slot.getByText("Done")).toBeTruthy();
   expect(slot.getByText("Conversation quotes")).toBeTruthy();
@@ -1065,11 +1042,10 @@ it("shows task completion explicitly, applies it once, and offers a reopening pr
   fireEvent.click(slot.getByRole("button", { name: "Accept and complete task" }));
   await slot.findByRole("button", { name: "Reopen task" });
   expect(f.repo.kernel.getTask(task.id)).toMatchObject({ status: "done", revision: task.revision + 1 });
-  fireEvent.click(slot.getByRole("tab", { name: "History" }));
+  expand(slot.getByText("Past changes · 1"));
   const undo = await slot.findByRole("button", { name: "Propose undoing completion and changes" });
   expect((undo as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(undo);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   const accept = await slot.findByRole("button", { name: "Accept changes" });
   expect((accept as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(accept);
@@ -1077,7 +1053,7 @@ it("shows task completion explicitly, applies it once, and offers a reopening pr
   expect(f.repo.kernel.getTask(task.id)).toMatchObject({ status: "open", revision: task.revision + 2 });
 });
 
-it("shows priority and title changes before acceptance, then moves the open task to the green quadrant", async () => {
+it("shows priority and title changes before acceptance, then marks the task in the list", async () => {
   const f = await fixture(); const created = await f.create();
   f.repo.classify({ taskId: created.id, revision: 0, urgent: true, important: true });
   const evidence = f.repo.note({ taskId: created.id, revision: f.repo.kernel.getTask(created.id).revision, kind: "user_instruction", text: "Снизь срочность и важность. Назови задачу «Вопросы Анны».", requestId: randomUUID() });
@@ -1085,7 +1061,6 @@ it("shows priority and title changes before acceptance, then moves the open task
   const proposal = f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft: { rationale: "Понизить приоритет по просьбе пользователя", confidence: 1,
     changes: { urgent: { value: false, evidenceRefs: [evidence.id] }, important: { value: false, evidenceRefs: [evidence.id] }, title: { value: "Вопросы Анны", evidenceRefs: [evidence.id] } } } }, "test");
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: /Proposals/ }));
   await slot.findByRole("heading", { name: "Urgency" });
   expect(slot.getByRole("heading", { name: "Importance" })).toBeTruthy();
   expect(slot.getAllByText("Yes")).toHaveLength(2);
@@ -1097,8 +1072,8 @@ it("shows priority and title changes before acceptance, then moves the open task
   expect(f.repo.kernel.getTask(task.id).status).toBe("open");
   expect(f.repo.planning(task.id)).toMatchObject({ urgent: false, important: false });
   const desk = await setup(undefined, f);
-  fireEvent.click(await desk.slot.findByRole("button", { name: /For later/ }));
-  expect(within(desk.slot.container).getByText("Вопросы Анны")).toBeTruthy();
+  const row = within(await desk.slot.findByRole("listitem", { name: "Вопросы Анны" }));
+  expect(row.getByRole("img", { name: "Neither urgent nor important" })).toBeTruthy();
 });
 
 it("opens a linked discussion from a review without starting a model before the native composer is submitted", async () => {
@@ -1111,7 +1086,6 @@ it("opens a linked discussion from a review without starting a model before the 
   await f.idle(f.repo.session(session.id).reviewerThreadId!, { rationale: "Предлагается снизить срочность.", facts: [{ kind: "user_instruction", text: quote, citations: [{ messageRef: source.ref, quote }] }], changes: { urgent: { value: false, evidenceRefs: ["fact:0"] } }, knowledge: [] });
   const previous = f.repo.session(session.id);
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: /Proposals/ }));
   fireEvent.click(await slot.findByRole("button", { name: "Discuss review" }));
   const composer = await slot.findByTestId("bb-new-thread-composer");
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
@@ -1124,7 +1098,7 @@ it("opens a linked discussion from a review without starting a model before the 
   await waitFor(() => expect(f.repo.sessions(task.id)[0].status).toBe("working"));
   expect(f.repo.sessions(task.id)[0]).toMatchObject({ continuedFrom: previous.id, discussionProposalId: previous.proposalId });
   expect(f.repo.kernel.getProposal(previous.proposalId!).status).toBe("pending");
-  fireEvent.click(slot.getByRole("tab", { name: /Proposals/ }));
+  fireEvent.click(slot.getByRole("button", { name: task.title }));
   const accept = await slot.findByRole("button", { name: "Accept changes" });
   expect((accept as HTMLButtonElement).disabled).toBe(true);
   expect(slot.getByText(/A discussion of this review is open/)).toBeTruthy();
@@ -1142,7 +1116,6 @@ it("shows cited conversation notes and knowledge together before saving them", a
   const ref = f.repo.transcript(session.id)!.messages.find((m) => m.text === fact)!.ref;
   await f.idle(f.repo.session(session.id).reviewerThreadId!, { rationale: "Сохраним значение статуса для следующих задач.", facts: [{ kind: "description", text: fact, citations: [{ messageRef: ref, quote: fact }] }], changes: null, knowledge: [{ title: "Статус booked", body: fact, tags: ["интеграция"], evidenceRefs: ["fact:0"] }] });
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   await slot.findByText("Dossier records · 1");
   expect(slot.getByText("Knowledge to save · 1")).toBeTruthy();
   expect(slot.getByText("Conversation quotes")).toBeTruthy();
@@ -1197,34 +1170,12 @@ it("uses the returned page boundary for large files and returns to the previous 
 });
 
 
-it("shows new and updated badges until a visible dossier is opened, excluding pending proposals", async () => {
-  const f = await fixture(), task = await f.create("Original");
-  const home = await setup(undefined, f);
-  expect(await home.slot.findByText("New", { exact: true })).toBeTruthy();
-  expect(home.slot.inspection.rpcCalls.some(c => c.method === "taskSeen")).toBe(false);
-  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  const page = await setup(task.id, f);
-  await page.slot.findByRole("heading", { name: task.title });
-  expect(page.slot.inspection.rpcCalls.some(c => c.method === "taskSeen")).toBe(false);
-  visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange"));
-  await waitFor(() => expect(f.repo.list().tasks[0].unseen).toBeNull());
-  page.slot.lifecycle.unmount(); mounts.splice(mounts.indexOf(page.slot), 1);
-  const p = f.repo.propose({ taskId: task.id, revision: task.revision, requestId: randomUUID(), draft: {
-    rationale: "Updated summary", confidence: 1, changes: { summary: { value: "Accepted update", evidenceRefs: [f.repo.detail(task.id).facts[0].id] } },
-  } }, "test");
-  expect(f.repo.list().tasks[0].unseen).toBeNull();
-  f.repo.accept(p.id, task.revision);
-  await home.slot.behavior.emitRealtime("desk-changed", {});
-  expect(await home.slot.findByText("Updated", { exact: true })).toBeTruthy();
-  await setup(task.id, f);
-  await waitFor(() => expect(f.repo.list().tasks[0].unseen).toBeNull());
-});
 
 it("selects every source part by default and leaves unchecked parts pending after acceptance", async () => {
   const f = await fixture(), task = await f.create("Original");
   const { run } = await startSourceSync(f), { input } = await sourceData(f, run, task.id);
   await submitSourceData(f, run, input);
-  const { slot } = await setup("updates", f);
+  const { slot } = await setup(task.id, f);
   const nextStep = await slot.findByRole("checkbox", { name: "Select part: Next step" });
   expect((nextStep as HTMLInputElement).checked).toBe(true);
   expect(slot.getByRole("button", { name: "Accept update" })).toBeTruthy();
@@ -1232,7 +1183,7 @@ it("selects every source part by default and leaves unchecked parts pending afte
   fireEvent.click(slot.getByRole("button", { name: "Accept selected parts · 4" }));
   await waitFor(() => expect(f.repo.kernel.getTask(task.id).revision).toBe(task.revision + 1));
   expect(f.repo.detail(task.id).projection.nextStep).toBeNull();
-  await slot.findByText("Selected 1 of 1 parts");
+  await waitFor(() => expect(slot.queryByRole("checkbox", { name: "Select part: Summary" })).toBeNull());
   expect(slot.inspection.rpcCalls.filter(c => c.method === "reviewParts")).toHaveLength(1);
   expect((slot.getByRole("checkbox", { name: "Select part: Next step" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(slot.getByRole("button", { name: "Accept update" }));
@@ -1246,7 +1197,7 @@ it("preselects independent waiting actions and accepts task changes without the 
   const { run } = await startSourceSync(f), { input } = await sourceData(f, run, task.id);
   input.suggestions[0].changes.status = { value: "open", evidenceRefs: ["fact:0"] };
   await submitSourceData(f, run, input);
-  const { slot } = await setup("updates", f);
+  const { slot } = await setup(task.id, f);
   const reopen = await slot.findByRole("checkbox", { name: "Select part: Reopen task" });
   const chat = slot.getByRole("checkbox", { name: "Select part: Open chat with update" });
   expect((reopen as HTMLInputElement).checked).toBe(true);
@@ -1255,7 +1206,7 @@ it("preselects independent waiting actions and accepts task changes without the 
   fireEvent.click(slot.getByRole("button", { name: "Accept selected parts · 6" }));
   await waitFor(() => expect(f.repo.kernel.getTask(task.id).status).toBe("open"));
   expect(f.repo.sessions(task.id)).toHaveLength(0);
-  await slot.findByText("Selected 1 of 1 parts");
+  await waitFor(() => expect(slot.queryByRole("checkbox", { name: "Select part: Reopen task" })).toBeNull());
   expect((slot.getByRole("checkbox", { name: "Select part: Open chat with update" }) as HTMLInputElement).checked).toBe(true);
 });
 
@@ -1265,11 +1216,10 @@ it("rejects selected dossier fields while preserving the unchecked fields for ac
     rationale: "Review fields", confidence: 1, changes: { summary: { value: "New summary", evidenceRefs: [ref] }, blockers: { value: [], evidenceRefs: [ref] } },
   } }, "test");
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: /Proposals.*1/ }));
   fireEvent.click(await slot.findByRole("checkbox", { name: "Select part: Blockers" }));
   fireEvent.click(slot.getByRole("button", { name: "Reject selected parts · 1" }));
-  await slot.findByText("Selected 1 of 1 parts");
-  expect(slot.queryByRole("checkbox", { name: "Select part: Summary" })).toBeNull();
+  await waitFor(() => expect(slot.queryByRole("checkbox", { name: "Select part: Summary" })).toBeNull());
+  expect(slot.getByRole("checkbox", { name: "Select part: Blockers" })).toBeTruthy();
   expect(f.repo.kernel.getTask(task.id).revision).toBe(task.revision);
   fireEvent.click(slot.getByRole("button", { name: "Accept changes" }));
   await waitFor(() => expect(f.repo.pendingTotal()).toBe(0));
@@ -1277,33 +1227,29 @@ it("rejects selected dossier fields while preserving the unchecked fields for ac
 });
 
 
-it("honors individual part choices in bulk acceptance, including after collapse and reopening", async () => {
+it("honors individual part choices when accepting from the list, including after hiding the details", async () => {
   const f = await fixture(), task = await f.create("Original");
   const { run } = await startSourceSync(f), { input } = await sourceData(f, run, task.id);
   await submitSourceData(f, run, input);
-  const { slot } = await setup("proposals", f);
-  await waitFor(() => expect((slot.getByRole("button", { name: "Expand all" }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  const { slot } = await setup("tasks", f), title = input.suggestions[0].title;
+  await showDetails(slot, title);
   fireEvent.click(await slot.findByRole("checkbox", { name: "Select part: Next step" }));
-  fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  fireEvent.click(slot.getByRole("button", { name: `Hide details: ${title}` }));
+  expect(slot.getByText("4 parts selected. Unchecked parts stay pending.")).toBeTruthy();
+  await showDetails(slot, title);
   expect((await slot.findByRole("checkbox", { name: "Select part: Next step" }) as HTMLInputElement).checked).toBe(false);
-  expect((slot.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(slot.getByRole("button", { name: "Accept selected · 1" }));
-  await slot.findByText("Accepted: 1.");
+  fireEvent.click(slot.getByRole("button", { name: `Hide details: ${title}` }));
+  fireEvent.click(slot.getByRole("button", { name: `Accept: ${title}` }));
+  await waitFor(() => expect(f.repo.detail(task.id).projection.summary).not.toBeNull());
   expect(f.repo.detail(task.id).projection.nextStep).toBeNull();
   const remaining = new SourceSyncStore(f.repo).pendingCandidates();
   expect(remaining).toHaveLength(1); expect(Object.keys(remaining[0].changes)).toEqual(["nextStep"]);
-  const accepted = within(await slot.findByRole("region", { name: "Recently accepted tasks" }));
-  expect(accepted.getAllByRole("listitem")).toHaveLength(1);
-  expect(accepted.getByRole("button", { name: `Open task: ${task.title}` })).toBeTruthy();
 });
 
 it("uses the installation's work model defaults instead of assuming a corporate account", async () => {
   const f = await fixture(), task = await f.create();
   await f.harness.behavior.setSettings({ workProvider: "codex", workModel: "gpt-5.6-sol", timeZone: "America/Los_Angeles" });
-  const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Work" }));
+  const { slot } = await setup(`${task.id}/session/new`, f);
   const composer = await slot.findByTestId("bb-new-thread-composer");
   expect(composer.getAttribute("data-default-provider-id")).toBe("codex");
   expect(composer.getAttribute("data-default-model")).toBe("gpt-5.6-sol");
@@ -1333,9 +1279,8 @@ it.each([false, true])("handles reported time in the inbox after a manual correc
     const item = days.taskItem(task.id, days.today())!;
     days.edit({ id: item.id, revision: item.revision, reportedMinutes: 55, requestId: randomUUID() });
   }
-  const { slot } = await setup("proposals", f);
-  await slot.findByRole("heading", { name: "Proposals · 1" });
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  const { slot } = await setup("tasks", f);
+  await showDetails(slot, task.title);
   if (corrected) {
     await slot.findByText(/Reported time was automatically excluded/);
     expect(slot.queryByRole("checkbox", { name: "Select part: Reported time" })).toBeNull();
@@ -1362,79 +1307,91 @@ it.each([false, true])("handles reported time in the inbox after a manual correc
   expect(f.repo.detail(task.id).sessionUpdates.find(u => u.proposalId === pending.id)?.extraction.reportedTime?.minutes).toBe(25);
 });
 
-it("edits each inbox estimate independently and accepts zero from a collapsed time-only proposal", async () => {
+it("confirms session time from the list, editing each estimate and accepting zero", async () => {
   const f = await fixture();
   const first = await timeProposal(f, "Review the first export");
   const second = await timeProposal(f, "Review the second export");
-  f.repo.reviewParts({ kind: "proposal", id: first.proposalId, revision: first.task.revision,
+  // Automatic work has already accepted everything except the minutes.
+  for (const { proposalId, task } of [first, second]) f.repo.reviewParts({ kind: "proposal", id: proposalId, revision: task.revision,
     decision: "accept", parts: ["fact:0"], requestId: randomUUID() }, "automation:247c");
-  const { slot } = await setup("proposals", f);
-  await slot.findByRole("heading", { name: "Proposals · 2" });
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
-  const card = (title: string) => within(slot.getByRole("region", { name: `Proposal: ${title}` }));
-  const a = card(first.task.title), b = card(second.task.title);
-  const input = (row: typeof a) => row.getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement;
-  expect(input(a).value).toBe("25");
-  fireEvent.click(a.getByRole("button", { name: "Set to 0" }));
-  expect(input(a).value).toBe("0");
-  expect(a.getByText(/40m.*40m/)).toBeTruthy();
-  expect(input(b).value).toBe("25");
-  fireEvent.change(input(b), { target: { value: "50" } });
-  expect(b.getByText(/40m.*1h 30m/)).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
-  expect(a.getByText(/Edited session time · 0m/)).toBeTruthy();
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
-  expect(input(a).value).toBe("0");
-  expect(input(b).value).toBe("50");
-  fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
-  fireEvent.click(slot.getByRole("button", { name: "Accept selected · 2" }));
-  await waitFor(() => expect(f.repo.pendingTotal()).toBe(0));
+  const { slot } = await setup("tasks", f), inbox = await needsYou(slot);
+  const minutes = (title: string) => inbox.getByRole("spinbutton", { name: `Minutes: ${title}` }) as HTMLInputElement;
+  expect(minutes(first.task.title).value).toBe("25");
+  expect(slot.getByRole("button", { name: "Confirm all · 50m" })).toBeTruthy();
+  fireEvent.change(minutes(first.task.title), { target: { value: "0" } });
+  fireEvent.change(minutes(second.task.title), { target: { value: "50" } });
+  // The full card shows the same edited value and its effect on the day.
+  await showDetails(slot, second.task.title);
+  expect((slot.getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement).value).toBe("50");
+  expect(slot.getByText(/40m.*1h 30m/)).toBeTruthy();
+  fireEvent.click(slot.getByRole("button", { name: `Hide details: ${second.task.title}` }));
+  expect(minutes(second.task.title).value).toBe("50");
+  fireEvent.click(slot.getByRole("button", { name: "Confirm all · 50m" }));
+  await slot.findByText("Nothing needs you right now.");
+  expect(f.repo.pendingTotal()).toBe(0);
   expect(first.days.taskItem(first.task.id, first.days.today())?.reportedMinutes).toBe(40);
   expect(second.days.taskItem(second.task.id, second.days.today())?.reportedMinutes).toBe(90);
 });
 
-it("blocks invalid minutes in both acceptance paths and can reset the estimate", async () => {
+it("confirms one session with Enter and leaves the other pending", async () => {
+  const f = await fixture();
+  const first = await timeProposal(f, "Review the first export"), second = await timeProposal(f, "Review the second export");
+  for (const { proposalId, task } of [first, second]) f.repo.reviewParts({ kind: "proposal", id: proposalId, revision: task.revision,
+    decision: "accept", parts: ["fact:0"], requestId: randomUUID() }, "automation:247c");
+  const { slot } = await setup("tasks", f), inbox = await needsYou(slot);
+  const field = inbox.getByRole("spinbutton", { name: `Minutes: ${first.task.title}` });
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(f.repo.pendingTotal()).toBe(2);
+  fireEvent.change(field, { target: { value: "10" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(f.repo.pendingTotal()).toBe(1));
+  expect(first.days.taskItem(first.task.id, first.days.today())?.reportedMinutes).toBe(50);
+  expect(second.days.taskItem(second.task.id, second.days.today())?.reportedMinutes).toBe(40);
+});
+
+it("blocks invalid minutes with or without the details open and can reset the estimate", async () => {
   const f = await fixture();
   const { task, days } = await timeProposal(f, "Verify exports");
-  const { slot } = await setup("proposals", f);
-  await slot.findByRole("heading", { name: "Proposals · 1" });
-  fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+  const { slot } = await setup("tasks", f);
+  await showDetails(slot, task.title);
   const input = slot.getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement;
   const accept = slot.getByRole("button", { name: "Accept changes" }) as HTMLButtonElement;
-  const bulk = slot.getByRole("button", { name: "Accept selected · 1" }) as HTMLButtonElement;
   for (const value of ["", "-1", "1.5", "525561"]) {
     fireEvent.change(input, { target: { value } });
     expect(accept.disabled).toBe(true);
-    expect(bulk.disabled).toBe(true);
     expect(input.getAttribute("aria-invalid")).toBe("true");
   }
+  // Hiding the details keeps the mistake visible and still blocks the row.
+  fireEvent.click(slot.getByRole("button", { name: `Hide details: ${task.title}` }));
+  expect((slot.getByRole("button", { name: `Accept: ${task.title}` }) as HTMLButtonElement).disabled).toBe(true);
+  expect(slot.getByText(/Enter whole minutes/)).toBeTruthy();
+  await showDetails(slot, task.title);
   fireEvent.click(slot.getByRole("button", { name: "Use estimate (25m)" }));
-  expect(input.value).toBe("25");
-  expect(accept.disabled).toBe(false);
-  expect(bulk.disabled).toBe(false);
-  fireEvent.change(input, { target: { value: "0" } });
+  const restored = slot.getByRole("spinbutton", { name: "Minutes to add" }) as HTMLInputElement;
+  expect(restored.value).toBe("25");
+  expect((slot.getByRole("button", { name: "Accept changes" }) as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.change(restored, { target: { value: "0" } });
   expect(f.repo.pendingTotal()).toBe(1);
-  fireEvent.click(accept);
+  fireEvent.click(slot.getByRole("button", { name: "Accept changes" }));
   await waitFor(() => expect(f.repo.pendingTotal()).toBe(0));
   expect(days.taskItem(task.id, days.today())?.reportedMinutes).toBe(40);
   expect(f.repo.detail(task.id).sessionUpdates[0].acceptedReportedMinutes).toBe(0);
 });
 
-it.each(["bulk", "single", "partial"])("sets priority on a collapsed new-task proposal and applies it through %s acceptance", async mode => {
+it.each(["list", "single", "partial"])("sets priority on a suggested task and applies it through %s acceptance", async mode => {
   const f = await fixture(); const { run } = await startSourceSync(f); const { input } = await sourceData(f, run);
   await submitSourceData(f, run, input);
-  const { slot } = await setup("proposals", f);
+  const { slot } = await setup("tasks", f);
   const red = await slot.findByRole("button", { name: "Red: Urgent and important" });
   const group = slot.getByRole("group", { name: "Priority" });
   expect(within(group).getAllByRole("button").map(b => b.getAttribute("aria-label")?.split(":")[0])).toEqual(["Red", "Orange", "Yellow", "Green"]);
   expect(red.getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(slot.getByRole("button", { name: "Orange: Urgent, not important" }));
   expect(f.repo.list().total).toBe(0);
-  if (mode === "bulk") {
-    expect((slot.getByRole("checkbox", { name: "Select all" }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(slot.getByRole("button", { name: "Accept selected · 1" }));
-  } else {
-    fireEvent.click(slot.getByRole("button", { name: `View: ${input.suggestions[0].title}` }));
+  if (mode === "list") fireEvent.click(slot.getByRole("button", { name: `Accept: ${input.suggestions[0].title}` }));
+  else {
+    await showDetails(slot, input.suggestions[0].title);
     expect(slot.getAllByRole("group", { name: "Priority" })).toHaveLength(1);
     if (mode === "partial") fireEvent.click(slot.getByRole("checkbox", { name: "Select part: Next step" }));
     fireEvent.click(slot.getByRole("button", { name: mode === "partial" ? "Create task with selected parts" : "Create task from proposal" }));
@@ -1444,33 +1401,22 @@ it.each(["bulk", "single", "partial"])("sets priority on a collapsed new-task pr
   if (mode === "partial") expect(f.repo.detail(f.repo.list().tasks[0].id).projection.nextStep).toBeNull();
 });
 
-it.each(["list", "cards"])("filters waiting tasks in %s without losing their chat shortcut", async layout => {
-  localStorage.setItem("247c-task-layout", layout);
+it("separates waiting tasks from open ones and keeps their chat one click away", async () => {
   const f = await fixture({ settings: { workProvider: "claude-work", workModel: "claude-opus-5[1m]" } }), task = await f.create();
   f.repo.status(task.id, "waiting", task.revision);
-  const evidence = f.repo.kernel.appendFact({ taskId: task.id, kind: "progress", text: "The request is awaiting a reply." });
-  f.repo.kernel.createProposal({ taskId: task.id, baseRevision: f.repo.kernel.getTask(task.id).revision, model: "test", output: { rationale: "Pending summary", confidence: 1, changes: { summary: { value: evidence.text, evidenceRefs: [evidence.id] } } } });
   const other = f.repo.create({ title: "Actionable task", description: "", requestId: randomUUID() });
   const { slot } = await setup(undefined, f);
-  await slot.findByRole("heading", { name: new RegExp(task.title) });
-  const filter = slot.getByRole("button", { name: /Waiting for response/, pressed: false });
-  expect(filter.textContent).toContain("1");
-  fireEvent.click(filter);
-  expect(filter.getAttribute("aria-pressed")).toBe("true");
-  expect(slot.queryByRole("heading", { name: new RegExp(other.title) })).toBeNull();
-  const heading = slot.getByRole("heading", { name: new RegExp(task.title) });
-  const row = heading.closest(".border-l-4")!;
-  expect(row.className).toContain("bg-sky-400/10");
-  expect(row.textContent).toContain("Waiting for response · 0 days");
-  expect(row.textContent).toContain("Awaiting a decision · 1");
-  fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "New chat" }));
+  const waiting = within(await slot.findByRole("region", { name: "Waiting for someone" })), open = within(slot.getByRole("region", { name: "Open" }));
+  expect(open.getByRole("listitem", { name: other.title })).toBeTruthy();
+  expect(open.queryByRole("listitem", { name: task.title })).toBeNull();
+  const row = within(waiting.getByRole("listitem", { name: task.title }));
+  expect(row.getByText("today").getAttribute("title")).toMatch(/^Waiting since/);
+  fireEvent.click(row.getByRole("button", { name: "New chat" }));
   await waitFor(() => expect(slot.inspection.navigateCalls).toHaveLength(1));
   expect(f.repo.kernel.getTask(task.id).status).toBe("waiting");
-  localStorage.removeItem("247c-task-layout");
 });
 
-it.each(["list", "cards"])("schedules, edits and cancels a waiting check in %s without opening the task or chat", async layout => {
-  localStorage.setItem("247c-task-layout", layout);
+it("schedules, edits and cancels a waiting check in the list without opening the task or chat", async () => {
   const f = await fixture({ settings: { timeZone: "Europe/London" } }), task = await f.create();
   const waiting = f.repo.status(task.id, "waiting", task.revision);
   const { slot } = await setup(undefined, f);
@@ -1497,16 +1443,16 @@ it.each(["list", "cards"])("schedules, edits and cancels a waiting check in %s w
   expect(f.repo.kernel.getTask(task.id)).toEqual(waiting);
   expect(slot.inspection.navigateCalls).toEqual([]);
   expect(f.repo.waitingSchedule(task.id)?.state).toBe("skipped");
-  localStorage.removeItem("247c-task-layout");
 });
 
 it("offers the monthly check in the task header and lets a custom date take precedence", async () => {
   const f = await fixture(), task = await f.create();
   f.repo.status(task.id, "waiting", task.revision);
-  const page = await setup("automatic", f);
-  await page.slot.findByText(/updates queued/);
-  fireEvent.click(await page.slot.findByRole("switch", { name: "Check tasks after a month in Waiting", checked: false }));
-  await page.slot.findByRole("switch", { checked: true });
+  const page = await setup("system", f);
+  const monthly = await page.slot.findByRole("switch", { name: "Check tasks after a month in Waiting", checked: false }) as HTMLButtonElement;
+  await waitFor(() => expect(monthly.disabled).toBe(false));
+  fireEvent.click(monthly);
+  await page.slot.findByRole("switch", { name: "Check tasks after a month in Waiting", checked: true });
   expect(f.repo.waitingSchedule(task.id)?.kind).toBe("monthly");
   page.slot.lifecycle.unmount();
   const { slot } = await setup(task.id, f);
@@ -1529,7 +1475,7 @@ it("switches Open and Waiting in the task header while keeping an active chat", 
   const { slot } = await setup(task.id, f);
   fireEvent.click(await slot.findByRole("button", { name: "Waiting for response" }));
   await slot.findByRole("button", { name: "Resume task" });
-  expect(slot.getByText("Waiting for response · 0 days")).toBeTruthy();
+  expect(slot.getByText("Waiting for response · today")).toBeTruthy();
   expect(f.repo.kernel.getTask(task.id).status).toBe("waiting");
   expect(f.repo.sessions(task.id)[0].status).toBe("working");
   fireEvent.click(slot.getByRole("button", { name: "Resume task" }));
@@ -1538,39 +1484,23 @@ it("switches Open and Waiting in the task header while keeping an active chat", 
   expect(f.harness.inspection.sdk.callsTo("threads.archive")).toHaveLength(0);
 });
 
-it("finds an accepted ticket number and source URL independently of its title", async () => {
+it("finds a ticket number, a source link and a customer that the title does not mention", async () => {
   const f = await fixture();
-  const task = await f.create("APP-17 - Unable to create an invoice");
-  f.repo.kernel.appendFact({ taskId: task.id, kind: "description", text: 'ClickUp ticket DEMO_1-42 is named "APP-17 - Unable to create an invoice".', source: "approved-source", sourceRef: "https://app.clickup.com/t/abc123" });
-  const { slot } = await setup(undefined, f);
-  await slot.findByText(task.title);
-  for (const query of ["demo_1-42", "abc123", "app.clickup.com/t/abc123"]) {
-    fireEvent.change(slot.getByRole("textbox", { name: "Find a task" }), { target: { value: query } });
-    expect(slot.getByText(task.title)).toBeTruthy();
+  const task = f.repo.create({ title: "Unable to create an invoice", customer: "Acme", description: "", requestId: randomUUID() });
+  f.repo.create({ title: "Another task", description: "", requestId: randomUUID() });
+  f.repo.kernel.appendFact({ taskId: task.id, kind: "description", text: 'ClickUp ticket DEMO_1-42 is named "Unable to create an invoice".', source: "approved-source", sourceRef: "https://app.clickup.com/t/abc123" });
+  const { slot } = await setup("search", f);
+  const field = await slot.findByRole("searchbox", { name: "Search tasks, chats and notes" });
+  for (const query of ["demo_1-42", "abc123", "app.clickup.com/t/abc123", "acme"]) {
+    fireEvent.change(field, { target: { value: query } });
+    await waitFor(() => expect(slot.container.querySelector("[data-c247-results]")?.getAttribute("data-c247-results")).toBe(query));
+    expect(slot.getByRole("listitem", { name: task.title })).toBeTruthy();
+    expect(slot.queryByRole("listitem", { name: "Another task" })).toBeNull();
   }
-  fireEvent.change(slot.getByRole("textbox", { name: "Find a task" }), { target: { value: "DEMO_1-999" } });
-  expect(slot.queryByText(task.title)).toBeNull();
+  fireEvent.change(field, { target: { value: "DEMO_1-999" } });
+  await slot.findByText(/Nothing found for “DEMO_1-999”/);
 });
 
-it("filters cards by customer together with search, including uncategorized tasks", async () => {
-  const f = await fixture();
-  for (const [title, customer] of [["Invoice issue", "Acme"], ["Import issue", "ACME"], ["Access issue", "Beta"], ["Internal work", null]])
-    f.repo.create({ title: title!, customer, description: "", requestId: randomUUID() });
-  const { slot } = await setup(undefined, f);
-  const filter = await slot.findByRole("combobox", { name: "Filter by customer" });
-  await slot.findByText("Invoice issue");
-  expect(within(filter).getAllByRole("option")).toHaveLength(4);
-  fireEvent.change(filter, { target: { value: "name:acme" } });
-  expect(slot.getByText("Invoice issue")).toBeTruthy();
-  expect(slot.getByText("Import issue")).toBeTruthy();
-  expect(slot.queryByText("Access issue")).toBeNull();
-  fireEvent.change(slot.getByRole("textbox", { name: "Find a task" }), { target: { value: "invoice" } });
-  expect(slot.queryByText("Import issue")).toBeNull();
-  fireEvent.change(slot.getByRole("textbox", { name: "Find a task" }), { target: { value: "" } });
-  fireEvent.change(filter, { target: { value: "none" } });
-  expect(slot.getByText("Internal work")).toBeTruthy();
-  expect(slot.queryByText("Invoice issue")).toBeNull();
-});
 
 it("autosaves customer edits and clears without a Save button", async () => {
   const f = await fixture(), task = await f.create();
@@ -1608,10 +1538,9 @@ it.each(["task", "inbox"])("refreshes stale source proposals from the %s after a
   f.repo.note({ taskId: task.id, revision: task.revision, requestId: randomUUID(), kind: "constraint", text: "Keep the approved scope." });
   const before = f.repo.kernel.getDossier(task.id);
   const { slot } = await setup(location === "task" ? task.id : "proposals", f);
-  if (location === "task") fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
-  else { await slot.findByRole("heading", { name: "Proposals · 1" }); fireEvent.click(slot.getByRole("button", { name: "Expand all" })); }
+  if (location === "inbox") await showDetails(slot, pendingTitle(f));
   fireEvent.click(await slot.findByRole("button", { name: "Refresh proposal" }));
-  expect(slot.getByText("Keep the approved scope.")).toBeTruthy();
+  expect(within(slot.getByRole("region", { name: "Update stale proposal" })).getByText("Keep the approved scope.")).toBeTruthy();
   expect((slot.getByRole("button", { name: "Save updated proposal" }) as HTMLButtonElement).disabled).toBe(true);
   const confirm = slot.getByRole("checkbox", { name: "I reviewed the current task and want to keep the selected changes." });
   fireEvent.click(confirm);
@@ -1626,7 +1555,7 @@ it.each(["task", "inbox"])("refreshes stale source proposals from the %s after a
   expect(next.facts).toEqual(old.facts);
   expect(f.repo.kernel.getDossier(task.id)).toEqual(before);
   expect(f.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
-  if (location === "inbox") fireEvent.click(await slot.findByRole("button", { name: "Expand all" }));
+  if (location === "inbox") await showDetails(slot, next.title);
   await waitFor(() => expect((slot.getByRole("button", { name: "Accept update" }) as HTMLButtonElement).disabled).toBe(false));
 });
 
@@ -1639,7 +1568,6 @@ it.each(["done", "waiting"] as const)("handles source status %s without finishin
   input.suggestions[0].changes.status = { value: status, evidenceRefs: ["fact:0"] };
   await submitSourceData(f, run, input);
   const { slot } = await setup(task.id, f);
-  fireEvent.click(await slot.findByRole("tab", { name: "Proposals · 1" }));
   const accept = await slot.findByRole("button", { name: "Accept update" });
   expect((accept as HTMLButtonElement).disabled).toBe(status === "done");
   expect(slot.queryByText(/An idle work session will finish automatically/)).toBeNull();
@@ -1673,13 +1601,14 @@ it.each(["working", "reviewing"] as const)("explains review actions blocked by a
   expect(slot.getByText(message).id).toBe(retry.getAttribute("aria-describedby"));
   fireEvent.click(slot.getByRole("button", { name: "Go to Session 2" }));
   if (status === "working") await slot.findByRole("button", { name: "Finish session" });
-  else await slot.findByText("Saving the conversation outcome. Dossier and knowledge proposals will appear here.");
+  else await slot.findByText("Saving the conversation outcome. Anything that needs your decision will wait for you on the task page.");
   expect(slot.queryByText(message)).toBeNull();
   expect(f.repo.session(active.id).status).toBe(status);
-  fireEvent.click(slot.getByRole("button", { name: "Session 1 · Needs attention" }));
-  await slot.findByText(message);
+  slot.lifecycle.unmount();
+  const again = await setup(`${task.id}/session/${old.id}`, f);
+  await again.slot.findByText(message);
   f.repo.saveSession({ ...f.repo.session(active.id), status: "completed" });
-  await slot.behavior.emitRealtime("desk-changed", {});
-  await waitFor(() => expect((slot.getByRole("button", { name: "Retry review" }) as HTMLButtonElement).disabled).toBe(false));
-  expect(slot.queryByText(message)).toBeNull();
+  await again.slot.behavior.emitRealtime("desk-changed", {});
+  await waitFor(() => expect((again.slot.getByRole("button", { name: "Retry review" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(again.slot.queryByText(message)).toBeNull();
 });

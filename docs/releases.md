@@ -1,3 +1,36 @@
+# 0.6.0
+
+The panel now has four places, **Tasks**, **Day**, **Updates** and **System**,
+and one search field instead of ten tabs.
+
+**Tasks** is a single list. **Needs you** gathers everything that waits for you:
+session time to confirm, changes to review, chats where the agent has answered
+and failures. Running agents, open tasks, waiting tasks and closed tasks follow,
+and each open task appears once. Confirm or correct session minutes directly in
+the list, one by one or all together. This replaces Proposals, Failed reviews,
+the priority filters, the customer filter and the List/Cards views.
+
+A task opens as one page without tabs: actions, sources, pending changes, where
+things stand, chats and history. **Day** now includes Report as a week strip;
+choose a day to edit it or **Week** for totals by task. Planned and measured
+agent time moved into the details. **Updates** shows the time of the last source
+check on every page and turns red when a check fails. **System** lists automatic
+work, checks of long waits, backlog review, notes and UX recording with their
+current state.
+
+Search covers tasks, chats, history and notes from any page. Each task has one
+result with its mentions folded under it. Unquoted words also match their other
+Russian forms and English plurals, and the Russian letters е and ё count as the
+same letter.
+
+Automatic work names the task behind every problem. A chat that was archived
+before **Finish session** can be dismissed; until now its error returned after
+every retry. Problems of closed tasks stay in **System → Automatic work**.
+
+New and Updated badges and the panel's own Back and Forward buttons are gone.
+Links from earlier versions open the matching place. No database migration is
+required. Stored tasks, proposals, time and settings are unchanged.
+
 # 0.5.190
 
 Source setup now recognizes HTTP status codes that the MCP client returns

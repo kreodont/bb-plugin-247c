@@ -39,7 +39,8 @@ export function WaitingScheduleControl({ task, schedule, refresh, compact, disab
   return <Dialog open={!!editor} onOpenChange={open => { if (!busy) setEditor(open ? { revision: task.revision, zone, schedule } : undefined); }}>
     <DialogTrigger asChild>
       <button type="button" aria-label={label} title={hint} disabled={disabled || pending}
-        className={cn(buttonVariants({ size: "sm", variant: "outline" }), "shrink-0", compact && !issue && !pending && "w-8 px-0", issue ? "border-destructive/40 text-destructive" : "border-sky-400/40 text-sky-700 hover:bg-sky-400/10 dark:text-sky-300")}>
+        className={cn(buttonVariants({ size: "sm", variant: compact && !issue && !pending ? "ghost" : "outline" }), "shrink-0", compact && !issue && !pending && "w-8 px-0",
+          issue ? "border-destructive/40 text-destructive" : compact && schedule?.kind !== "custom" ? "text-muted-foreground" : "border-sky-400/40 text-sky-700 hover:bg-sky-400/10 dark:text-sky-300")}>
         <Icon name="Clock" aria-hidden="true" />
         {(!compact || issue || pending) && (planned ? <WaitingCheckTime schedule={schedule} /> : label)}
       </button>

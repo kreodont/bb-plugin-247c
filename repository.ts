@@ -23,6 +23,7 @@ import { extractionRefMap, partitionParts, pickChanges, pickExtraction, proposal
 import { DAY_SCHEMA } from "./day-schema.js";
 import { AGENT_TIME_SCHEMA } from "./agent-time-schema.js";
 import { sourceUrl, taskSourceLinks, taskReferenceTerms } from "./task-sources.js";
+import { textMatcher } from "./search-words.js";
 import type { TaskSourceLink } from "./contracts.js";
 import { sessionSchema, sessionUpdateSchema, transcriptSchema, knowledgeEntrySchema, fileKnowledgeEntrySchema, knowledgeImportSchema, syncCandidateSchema, type Dossier, type Session, type TaskCard, type Transcript, type Extraction, type KnowledgeEntry, type KnowledgeImport, type PartDecision, type PartReview } from "./contracts.js";
 
@@ -482,11 +483,17 @@ export class Repository {
     return row ? knowledgeEntrySchema.parse(JSON.parse(String(row.value_json))) : null;
   }
 
-  knowledge(query = "", offset = 0) {
+  /** Agents match the text literally. The panel also accepts other forms of a word. */
+  knowledge(query = "", offset = 0, forms = false) {
     const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean).slice(0, 20);
-    const where = terms.length ? `WHERE ${terms.map(() => "search_text LIKE ? ESCAPE '\\'").join(" AND ")}` : "";
-    const params = terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`);
     const combined = "WITH knowledge AS (SELECT id,search_text,value_json FROM knowledge_entries UNION ALL SELECT id,search_text,value_json FROM knowledge_files)";
+    let where = terms.length ? `WHERE ${terms.map(() => "search_text LIKE ? ESCAPE '\\'").join(" AND ")}` : "";
+    let params = terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`);
+    if (forms && terms.length) {
+      const matches = textMatcher(query), rows = this.db.prepare(`${combined} SELECT id,search_text FROM knowledge`).all() as Row[];
+      where = "WHERE id IN (SELECT value FROM json_each(?))";
+      params = [JSON.stringify(rows.filter((row) => matches(String(row.search_text))).map((row) => row.id))];
+    }
     const total = Number((this.db.prepare(`${combined} SELECT count(*) AS n FROM knowledge ${where}`).get(...params) as Row).n);
     const rows = this.db.prepare(`${combined} SELECT value_json FROM knowledge ${where} ORDER BY json_extract(value_json,'$.createdAt') DESC,id LIMIT 50 OFFSET ?`).all(...params, offset) as Row[];
     const entries: KnowledgeEntry[] = [];

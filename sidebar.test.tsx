@@ -33,14 +33,14 @@ async function setup(overrides: Record<string, (input: unknown) => unknown> = {}
   return { f, slot, propose };
 }
 
-it("puts new Proposals before task count and reported time, and clears the signal after review", async () => {
+it("puts pending decisions before task count and reported time, and clears the signal after review", async () => {
   const { f, slot, propose } = await setup();
   await slot.findByLabelText("Reported today: 3:18");
   expect(slot.getByTitle("Open tasks: 1").textContent).toBe("1");
-  expect(slot.queryByLabelText(/Proposals awaiting/)).toBeNull();
+  expect(slot.queryByLabelText(/Waiting for your decision/)).toBeNull();
   const proposal = propose();
   await slot.behavior.emitRealtime("desk-changed", {});
-  const badge = await slot.findByLabelText("Proposals awaiting a decision: 1");
+  const badge = await slot.findByLabelText("Waiting for your decision: 1");
   // The host clips the trailing edge. The notification must precede both
   // statistics so a growing counter or duration cannot push it out of view.
   expect(badge.parentElement!.firstElementChild).toBe(badge);
@@ -49,23 +49,23 @@ it("puts new Proposals before task count and reported time, and clears the signa
   f.repo.reject(proposal.id);
   await slot.behavior.emitRealtime("desk-changed", {});
   await slot.findByLabelText("Reported today: 3:18");
-  expect(slot.queryByLabelText(/Proposals awaiting/)).toBeNull();
+  expect(slot.queryByLabelText(/Waiting for your decision/)).toBeNull();
 });
 
-it("continues announcing Proposals when reported time cannot be read", async () => {
+it("continues announcing decisions when reported time cannot be read", async () => {
   const { slot, propose } = await setup({ day: async () => { throw new Error("Time temporarily unavailable"); } });
   await slot.findByLabelText("Reported today: unavailable");
   propose();
   await slot.behavior.emitRealtime("desk-changed", {});
-  expect((await slot.findByLabelText("Proposals awaiting a decision: 1")).textContent).toBe("1");
+  expect((await slot.findByLabelText("Waiting for your decision: 1")).textContent).toBe("1");
   expect(slot.getByLabelText("Reported today: unavailable")).toBeTruthy();
 });
 
 it("keeps a large proposal count compact while exposing the exact count", async () => {
   const { slot } = await setup({ list: () => ({ tasks: [], total: 1234, pendingTotal: 123 }) });
-  const badge = await slot.findByLabelText("Proposals awaiting a decision: 123");
+  const badge = await slot.findByLabelText("Waiting for your decision: 123");
   expect(badge.textContent).toBe("9+");
-  expect(badge.getAttribute("title")).toBe("Proposals awaiting a decision: 123. Open Proposals");
+  expect(badge.getAttribute("title")).toBe("Waiting for your decision: 123. Open Tasks");
   expect(badge.parentElement!.firstElementChild).toBe(badge);
   await slot.findByLabelText("Reported today: 3:18");
   expect(slot.getByTitle("Open tasks: 1234").textContent).toBe("1234");
@@ -74,15 +74,15 @@ it("keeps a large proposal count compact while exposing the exact count", async 
 it("shows proposals for new tasks even when there are no open tasks yet", async () => {
   const { slot } = await setup({ list: () => ({ tasks: [], total: 0, pendingTotal: 2 }) });
   await slot.findByLabelText("Reported today: 3:18");
-  expect((await slot.findByLabelText("Proposals awaiting a decision: 2")).textContent).toBe("2");
+  expect((await slot.findByLabelText("Waiting for your decision: 2")).textContent).toBe("2");
   expect(slot.queryByTitle(/Open tasks:/)).toBeNull();
 });
 
-it("opens the proposals inbox by mouse, Enter and Space without accepting changes or selecting the row", async () => {
+it("opens the task list by mouse, Enter and Space without accepting changes or selecting the row", async () => {
   const { f, slot, propose } = await setup();
   propose();
   await slot.behavior.emitRealtime("desk-changed", {});
-  const badge = await slot.findByRole("button", { name: "Proposals awaiting a decision: 1" });
+  const badge = await slot.findByRole("button", { name: "Waiting for your decision: 1" });
   const rowClick = vi.fn(), rowPointer = vi.fn();
   // React delegates events at the render root. Observe outside that root,
   // as a host listener would, rather than below React's synthetic handler.
@@ -100,7 +100,7 @@ it("opens the proposals inbox by mouse, Enter and Space without accepting change
   }
   expect(slot.inspection.navigateCalls).toHaveLength(3);
   for (const call of slot.inspection.navigateCalls) {
-    expect(call).toEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "proposals" } });
+    expect(call).toEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "tasks" } });
   }
   expect(rowClick).not.toHaveBeenCalled();
   expect(rowPointer).not.toHaveBeenCalled();

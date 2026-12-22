@@ -92,7 +92,7 @@ export function evaluateUpdater(automation: Automation, input: Run[], now: numbe
     incidentId: `${automation.projectId}/${automation.id}/${base.lastSuccessAt ?? automation.createdAt}` });
   if (!automation.enabled) return problem("paused", "Source updater is paused", errorText(automation.lastError) || "Scheduled checks are disabled. New work may be missing from 247C.");
   if (base.attentionBatches) return problem("attention", "Source updates need attention",
-    `${base.attentionBatches} saved batch(es) need analysis or import recovery. New work may be missing from Proposals. ${errorText(latestReport?.analysisError?.error)}`.trim());
+    `${base.attentionBatches} saved batch(es) need analysis or import recovery. New work may be missing from Tasks. ${errorText(latestReport?.analysisError?.error)}`.trim());
   if ((terminal?.status === "failed" && !recovered) || latestReport?.status === "analysis_failed") return problem("failed", "Source check failed",
     errorText(latestReport?.analysisError?.error) || errorText(terminal?.error) || "The latest check did not finish. New work may be missing from 247C.");
   const coverage = coverageHealth(base);

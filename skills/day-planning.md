@@ -2,19 +2,15 @@
 
 ## Quick time entry from a conversation
 
-Use **Open task → Log time → Return to thread**. The selected date defaults to today, or the date of the day plan that opened the task. **Log time** opens the task's day entry, highlights it and selects the Reported field. It creates a missing day entry with planned = 0 and reported unspecified, preserving an existing entry and its times. **Return to thread** saves pending time and day settings before opening the exact originating conversation; failed saves keep the day open with the draft intact. The origin and selected task are carried in the panel link, not in shared global navigation state. The UI never records manual minutes merely from opening these links. For a direct shortcut, click **Reported today** in the thread header to open today's task row and focus Reported, adding a missing row with planned = 0 and reported unspecified. The current date is resolved when clicked, and the link keeps the originating thread. The thread header's **Reported today** button reads the linked task's saved reported time for today in the configured planning time zone, including all its sessions. It preserves blank versus zero and labels estimates. Reads do not create time entries or change task state.
+Use **Open task → Log time → Return to thread**. The selected date defaults to today, or the date of the day plan that opened the task. **Log time** opens the task's entry for that day, highlights it and selects the Reported field. It creates a missing day entry with planned = 0 and reported unspecified, preserving an existing entry and its times. **Return to thread** saves pending time and day settings before opening the exact originating conversation; failed saves keep the day open with the draft intact. The origin and selected task are carried in the panel link, not in shared global navigation state. The UI never records manual minutes merely from opening these links. For a direct shortcut, click **Reported today** in the thread header to open today's task row and focus Reported, adding a missing row with planned = 0 and reported unspecified. The current date is resolved when clicked, and the link keeps the originating thread. The thread header's **Reported today** button reads the linked task's saved reported time for today in the configured planning time zone, including all its sessions. It preserves blank versus zero and labels estimates. Reads do not create time entries or change task state.
 
 Planned, actual and reported time are stored in 247C SQLite separately from the accepted task dossier. Time edits do not accept proposals, complete tasks or change priority.
 
-## Day task order
+## Order of entries
 
-Use **Sort tasks** above the day entries to sort tasks by Planned, Reported or
-Actual duration, shortest or longest first. Blank values stay last; zero is a
-recorded duration. Meetings keep their calendar order. The selection is saved
-locally in the browser and applies when opening other dates. Sorting changes only
-the view, preserving time values, pending edits and the saved manual order.
-Select **Manual order** to restore that order and use **Move up / Move down** in
-an entry's Details.
+Day entries are listed by reported time, longest first. Blank values stay last;
+zero is a recorded duration. Sorting changes only the view and preserves time
+values, pending edits and the saved order.
 
 ## Tools
 
@@ -31,7 +27,8 @@ Read the day before editing. Reuse one `requestId` when redelivering the same re
 ## Manual planner launch
 
 When `dayPlannerProjectId` and `dayPlannerAutomationId` are configured in local
-247C settings, **Day → Create day plan** starts that existing BB automation.
+247C settings, **Create day plan** under **Day → Planning, calendar and agent
+time** starts that existing BB automation.
 The button is available for today in the configured time zone, saves unsaved day edits first,
 and shows progress or failures. `dayPlannerState` is a read-only RPC;
 `dayPlannerStart({date, requestId})` is an explicit user action and forwards a

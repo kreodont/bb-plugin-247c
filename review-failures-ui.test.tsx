@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it } from "vitest";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot, type CapturedPluginApp, type RenderedSlot } from "@get-bb/plugin-sdk/testing/app";
 import { emptyUpdaterHealth } from "./updater-health.js";
 import { fixture } from "./test-support.js";
@@ -59,9 +59,9 @@ it("keeps review failure, updater warning, proposal count and reported time visi
   } }); mounts.push(slot);
   fireEvent.click(await slot.findByRole("button", { name: "Failed conversation reviews: 1" }));
   expect(slot.getByRole("button", { name: "Source updater failed" })).toBeTruthy();
-  expect(slot.getByRole("button", { name: "Proposals awaiting a decision: 2" })).toBeTruthy();
+  expect(slot.getByRole("button", { name: "Waiting for your decision: 2" })).toBeTruthy();
   expect(slot.getByLabelText("Reported today: 5:55")).toBeTruthy();
-  expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "reviews" } });
+  expect(slot.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: "tasks" } });
 });
 
 async function failedFixture() {
@@ -73,31 +73,42 @@ async function failedFixture() {
   return { f, task, failed, rpc, mount };
 }
 
-it("opens the exact failed session in Work, even when a newer session exists, and retries that session", async () => {
+it("opens the exact failed session, even when a newer session exists, and retries that session", async () => {
   const { f, task, failed, mount } = await failedFixture();
   for (let i = 0; i < 101; i++) f.repo.insertSession({ ...failed, id: randomUUID(), status: "cancelled", error: "Newer cancelled work" }, {});
   const slot = mount(taskReviewPath(task.id, failed.id));
   await slot.findByText(failure.error);
-  expect(slot.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
+  expect(slot.getByRole("button", { name: task.title })).toBeTruthy();
   expect(slot.queryByText("Newer cancelled work")).toBeNull();
   fireEvent.click(slot.getByRole("button", { name: "Retry review" }));
   await waitFor(() => expect(f.repo.session(failed.id).status).toBe("reviewing"));
   expect(slot.inspection.rpcCalls.filter(call => call.method === "retry").map(call => call.input)).toEqual([{ sessionId: failed.id }]);
 });
 
-it.each(["list", "cards"])("shows a persistent failure shortcut in %s and the failures page after popup dismissal", async layout => {
-  localStorage.setItem("247c-task-layout", layout);
-  const { task, failed, mount } = await failedFixture();
+it.each(["tasks", "reviews"])("keeps a failed review at the top of the task list from %s after popup dismissal, and retries it there", async path => {
+  const { f, task, failed, mount } = await failedFixture();
+  const list = mount(path);
+  const row = within(await list.findByRole("listitem", { name: `Problem: ${task.title}` }));
+  expect(row.getByText(failure.error)).toBeTruthy();
+  expect(list.queryByText("Nothing needs you right now.")).toBeNull();
+  // The task has one row. It is not repeated further down as an open task.
+  expect(list.queryByRole("listitem", { name: task.title })).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: "Details" }));
+  expect(list.inspection.navigateCalls).toEqual([{ method: "toPluginPanel", path: "desk", options: { subPath: taskReviewPath(task.id, failed.id) } }]);
+  fireEvent.click(row.getByRole("button", { name: "Retry review" }));
+  await waitFor(() => expect(f.repo.session(failed.id).status).toBe("reviewing"));
+});
+
+it("does not cover the task list with a popup about a failure it already shows", async () => {
+  const { task, rpc, mount } = await failedFixture();
+  const popup = renderSlot(overlay(), {}, { rpc }); mounts.push(popup);
+  await popup.findByRole("alert", { name: "247C review failure notification" });
   const list = mount("tasks");
-  fireEvent.click(await list.findByRole("button", { name: "Review failed" }));
-  expect(list.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: taskReviewPath(task.id, failed.id) } });
-  list.lifecycle.unmount(); mounts.pop();
-  const page = mount("reviews");
-  await page.findByRole("heading", { name: "Failed reviews · 1" });
-  expect(page.getByRole("heading", { name: task.title })).toBeTruthy();
-  expect(page.getByText(failure.error)).toBeTruthy();
-  fireEvent.click(page.getByRole("button", { name: "Open failed review" }));
-  expect(page.inspection.navigateCalls).toContainEqual({ method: "toPluginPanel", path: "desk", options: { subPath: taskReviewPath(task.id, failed.id) } });
+  await list.findByRole("listitem", { name: `Problem: ${task.title}` });
+  expect(popup.queryByRole("alert", { name: "247C review failure notification" })).toBeNull();
+  // It was not dismissed, so it returns once the list is out of sight.
+  list.lifecycle.unmount();
+  await popup.findByRole("alert", { name: "247C review failure notification" });
 });
 
 it("keeps a Review failed action in the original thread after Finish session failed", async () => {

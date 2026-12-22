@@ -10,7 +10,8 @@ export function waitingDays(since: string | null | undefined, timeZone: string, 
   return Math.max(0, Math.round((day(now) - day(new Date(since))) / 86_400_000));
 }
 
-export function WaitingStatus({ since }: { since?: string | null }) {
+const age = (days: number) => days === 0 ? "today" : `${days} ${days === 1 ? "day" : "days"}`;
+function useWaitingAge(since?: string | null, label = "Waiting since") {
   const timeZone = usePlanningTimeZone();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -25,8 +26,19 @@ export function WaitingStatus({ since }: { since?: string | null }) {
     };
   }, []);
   const days = waitingDays(since, timeZone, now);
-  const title = days === null ? "Waiting start date is unavailable" : `Waiting since ${new Intl.DateTimeFormat("en-GB", {
+  const title = days === null ? "Waiting start date is unavailable" : `${label} ${new Intl.DateTimeFormat("en-GB", {
     timeZone, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
   }).format(new Date(since!))} (${timeZone})`;
-  return <span title={title}>Waiting for response{days !== null && <> · {days} {days === 1 ? "day" : "days"}</>}</span>;
+  return { days, title };
+}
+
+export function WaitingStatus({ since }: { since?: string | null }) {
+  const { days, title } = useWaitingAge(since);
+  return <span title={title}>Waiting for response{days !== null && ` · ${age(days)}`}</span>;
+}
+
+/** Lists already say what is waiting, so only the age remains. */
+export function WaitingAge({ since, label }: { since?: string | null; label?: string }) {
+  const { days, title } = useWaitingAge(since, label);
+  return days === null ? null : <span title={title} className="whitespace-nowrap tabular-nums">{age(days)}</span>;
 }

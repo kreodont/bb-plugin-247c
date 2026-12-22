@@ -3,6 +3,7 @@ import { useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc } from "
 import type { rpcContract } from "./contracts.js";
 import type { ReviewFailures } from "./review-failures-contracts.js";
 import { taskReviewPath } from "./desk-routes.js";
+import { useTaskListShown } from "./task-list-presence.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 
@@ -31,9 +32,9 @@ export function ReviewFailureBadge() {
   const { data, error } = useReviewFailures(), navigate = useBbNavigate();
   if (!error && !data?.total) return null;
   const label = error ? "Conversation review status unavailable" : `Failed conversation reviews: ${data!.total}`;
-  return <button type="button" data-c247-review-shortcut="" aria-label={label} title={`${label}. Open failed reviews`}
+  return <button type="button" data-c247-review-shortcut="" aria-label={label} title={`${label}. Open Tasks`}
     className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-destructive font-bold text-white"
-    onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); navigate.toPluginPanel("desk", { subPath: "reviews" }); }}>!</button>;
+    onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); navigate.toPluginPanel("desk", { subPath: "tasks" }); }}>!</button>;
 }
 
 const DISMISSED_KEY = "247c:review-dismissed-incidents";
@@ -42,7 +43,7 @@ function readDismissed(): string[] {
   catch { return []; }
 }
 export function ReviewFailureNotification() {
-  const { data, error } = useReviewFailures(), navigate = useBbNavigate();
+  const { data, error } = useReviewFailures(), navigate = useBbNavigate(), listed = useTaskListShown();
   const [dismissed, setDismissed] = useState(readDismissed);
   useEffect(() => {
     const changed = (event: StorageEvent) => { if (event.key === DISMISSED_KEY || event.key === null) setDismissed(readDismissed()); };
@@ -51,7 +52,7 @@ export function ReviewFailureNotification() {
   }, []);
   const unseen = data?.failures.filter(failure => !dismissed.includes(failure.incidentId)) ?? [];
   const failure = unseen[0];
-  if (!failure || error) return null;
+  if (!failure || error || listed) return null;
   const dismiss = () => {
     const next = [...new Set([...readDismissed(), ...dismissed, ...unseen.map(f => f.incidentId)])].slice(-1000);
     setDismissed(next);
@@ -67,21 +68,4 @@ export function ReviewFailureNotification() {
       <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" onClick={() => { navigate.toPluginPanel("desk", { subPath: taskReviewPath(failure.taskId, failure.sessionId) }); dismiss(); }}>Open failed review</Button><Button size="sm" variant="ghost" onClick={dismiss}>Dismiss notification</Button></div>
     </div></div>
   </aside>;
-}
-
-export function ReviewFailuresPage() {
-  const { data, error, refresh } = useReviewFailures(), navigate = useBbNavigate();
-  return <div className="h-full min-h-0 overflow-y-auto"><div className="mx-auto max-w-4xl space-y-4 p-5">
-    <div className="flex items-center justify-between gap-3"><h1 className="text-xl font-medium">Failed reviews{data?.total ? ` · ${data.total}` : ""}</h1><Button size="sm" variant="outline" onClick={refresh}>Refresh</Button></div>
-    <p className="text-sm text-muted-foreground">These conversation reviews did not finish. Open the affected session to retry or discuss the review. Dismissing a notification keeps the failure here until recovery; closed tasks keep their previous errors in Work history.</p>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!data && !error && <p role="status">Loading review status…</p>}
-    {data?.total === 0 && !error && <p role="status" className="rounded-lg border border-border p-4">No failed reviews need attention.</p>}
-    {data?.failures.map(failure => <article key={failure.incidentId} className="space-y-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
-      <h2 className="break-words text-sm font-medium">{failure.taskTitle}</h2>
-      <p className="whitespace-pre-wrap break-words text-sm text-destructive">{failure.error}</p>
-      <div className="flex flex-wrap items-center justify-between gap-3"><time className="text-xs text-muted-foreground" dateTime={failure.failedAt}>{new Date(failure.failedAt).toLocaleString()}</time><Button size="sm" variant="outline" onClick={() => navigate.toPluginPanel("desk", { subPath: taskReviewPath(failure.taskId, failure.sessionId) })}>Open failed review</Button></div>
-    </article>)}
-    {data && data.total > data.failures.length && <p className="text-sm text-muted-foreground">Showing the latest {data.failures.length} of {data.total} failed reviews.</p>}
-  </div></div>;
 }
