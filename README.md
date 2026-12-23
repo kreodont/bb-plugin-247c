@@ -2,6 +2,10 @@
 
 Local tasks, durable dossiers, shared knowledge, work conversations and day planning. Each computer has its own independent SQLite database.
 
+**A tour in under two minutes**, with sound and fictional data:
+
+https://github.com/user-attachments/assets/8261454c-dcab-43b8-b2e2-c6281de381cf
+
 ## What it can access, and what it cannot promise
 
 247C is a local database and a panel inside BB. It has no server, needs no
