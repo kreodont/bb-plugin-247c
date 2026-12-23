@@ -14,7 +14,9 @@ trust: the code is here, and the key points name the file to check.
   in `plugins/247c/data.db` inside BB's data directory. The file is not encrypted.
   Anyone who can use your account on this computer can read it.
 - The AI models you choose in BB see the text they work with: source messages,
-  task history and chats. They run through your own provider accounts.
+  task history, chats and up to three saved notes that match the task. They run
+  through your own provider accounts. The `relatedNotes` setting keeps notes from
+  other tasks out of a chat.
 - 247C keeps and searches only the chats that belong to its tasks. The built-in
   file editor reads and saves the files you open in it.
 
@@ -278,6 +280,8 @@ Task status stays unchanged until acceptance. Any failure rolls back the entire 
 Completing or archiving a task archives all its finished work and review chats, including earlier sessions. An open discussion of a closed task remains in Threads until it ends. Transcripts and 247C history links are preserved. This works for proposal acceptance and manual status changes. The plugin also handles tasks closed before an update and retries temporary archival failures. Reopening a task does not resume old sessions; start a new conversation.
 
 **System → Notes** stores accepted conversation knowledge and imported Markdown documents. Search full text, titles, tags and paths. Use **Read in full** to expand large documents. Conversation records link to their dossier and source thread; documents link to the original file on the appropriate computer. Assistants search with `c247_knowledge` and paginate with `nextOffset`.
+
+A new work chat also starts with up to three saved notes that share rare words with its task, usually from other tasks. This way a lesson from one task can prevent the same mistake in the next. The choice is a local word comparison without a model, so a note may not apply; the agent is asked to check the source and to name a note that changed its answer. Turn this off with **Give work chats related saved notes** in the plugin settings.
 
 When explicitly requested, documents can be copied through the `importKnowledge` RPC. Full text is preserved with its source path, modification time and SHA-256. Reimporting the same path updates its copy without duplicates. Later source-file changes do not sync automatically. Import creates no tasks or sessions and does not approve conversation proposals. [Import format and verification](skills/knowledge-import.md).
 

@@ -473,6 +473,11 @@ export class Repository {
     return result;
   }
 
+  /** Changes whenever a saved note is added or an imported document is updated. */
+  knowledgeVersion(): string {
+    const row = this.db.prepare("SELECT (SELECT count(*)||'/'||coalesce(max(rowid),0) FROM knowledge_entries)||' '||(SELECT count(*)||'/'||coalesce(max(json_extract(value_json,'$.updatedAt')),'') FROM knowledge_files) AS version").get() as Row;
+    return String(row.version);
+  }
   allKnowledge(): KnowledgeEntry[] {
     return (this.db.prepare("SELECT value_json FROM (SELECT value_json FROM knowledge_entries UNION ALL SELECT value_json FROM knowledge_files) ORDER BY json_extract(value_json, '$.id')").all() as Row[])
       .map(row => knowledgeEntrySchema.parse(JSON.parse(String(row.value_json))));

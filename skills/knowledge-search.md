@@ -25,7 +25,8 @@ bb 247c knowledge "ExampleERP invoice status" --offset 10 --json
 bb 247c knowledge --id entry-id --json
 ```
 
-Agents use `c247_knowledge` with the equivalent `query`, `offset` or `id` fields. Ranked entries have excerpt bodies and `retrieval` metadata identifying the export revision, original body hash and section line ranges. Always use the returned `nextOffset`, rather than assuming a page size. Reading by ID returns the complete original database entry. Empty queries and the Knowledge base panel retain the existing full-document browse/search behavior.
+A new work chat already contains up to three related notes, chosen locally by shared
+words (`relatedNotes` setting). For anything else, agents use `c247_knowledge` with the equivalent `query`, `offset` or `id` fields. Ranked entries have excerpt bodies and `retrieval` metadata identifying the export revision, original body hash and section line ranges. Always use the returned `nextOffset`, rather than assuming a page size. Reading by ID returns the complete original database entry. Empty queries and the Knowledge base panel retain the existing full-document browse/search behavior.
 
 Retrieval prioritizes title matches for the first query word and preserves literal all-word matches from SQLite, then includes OpenKnowledge's ranked section context. Structural/link expansion is disabled. The CLI receives an approximate 2,400-token target; returned bodies have a separate hard limit of 9,600 UTF-16 code units per page. Long excerpts are marked as truncated. Line ranges refer to source sections, which may be longer than the returned excerpts. `engineEstimatedTokens` describes the CLI's packet before 247C merges literal matches and clips excerpts; it is not a model tokenizer measurement of the final response.
 

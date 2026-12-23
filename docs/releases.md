@@ -1,3 +1,15 @@
+# 0.6.2
+
+A new work chat now starts with up to three saved notes that match its task,
+together with the dossier. Until now an agent had to search for them and rarely
+did. The choice is local and uses no model. Notes from other tasks are
+preferred, short notes arrive whole with the date and the task they came from,
+and the agent is asked to check the source and to name the note it relied on.
+Turn it off with **Give work chats related saved notes** in the settings, for
+example when different accounts must not share notes. Chats that are already
+open receive notes when their agent session restarts. No database migration is
+required.
+
 # 0.6.1
 
 Waiting tasks show the time left until their next check beside the clock, for
