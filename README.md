@@ -6,7 +6,7 @@ Local tasks, durable dossiers, shared knowledge, work conversations and day plan
 
 247C is a local database and a panel inside BB. It has no server, needs no
 sign-up and sends no telemetry. Nothing goes to the author. Do not take this on
-trust: each point names the file to check.
+trust: the code is here, and the key points name the file to check.
 
 **Your data**
 
