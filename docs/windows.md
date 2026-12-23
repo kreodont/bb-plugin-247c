@@ -39,7 +39,7 @@ wsl --install -d Ubuntu
 Restart if requested, open Ubuntu, and complete its Linux user setup. All
 remaining shell commands in this guide run inside Ubuntu.
 
-Install Node.js 24, Git and GitHub CLI (`gh`) inside Ubuntu. Install and sign in
+Install Node.js 24 and Git inside Ubuntu. Install and sign in
 to the model providers you intend to use there as well. Windows-side logins do
 not configure the Linux provider CLIs. BB's [package guide](https://github.com/get-bb/bb/tree/main/packages/bb-app#prerequisites)
 lists supported providers and runtime requirements.
@@ -49,7 +49,6 @@ Install BB and start its server:
 ```sh
 node --version
 git --version
-gh --version
 npm install -g --allow-scripts=better-sqlite3,node-pty,@parcel/watcher bb-app@0.42.1
 bb-app
 ```
@@ -70,13 +69,11 @@ npx --package=bb-app bb plugin list --json
 For the commands below, replace `bb` with `npx --package=bb-app bb` as needed.
 Ubuntu's `apt install bb` suggestion refers to a different program.
 
-## 2. Install the private plugin
+## 2. Install the plugin
 
-Authenticate with a GitHub account that can access this repository:
+The repository is public, so no GitHub account is needed:
 
 ```sh
-gh auth login
-gh auth setup-git
 bb plugin install 'git:https://github.com/kreodont/bb-plugin-247c.git@main'
 bb plugin list
 bb 247c list --json
