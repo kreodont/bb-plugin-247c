@@ -6,7 +6,7 @@ Local tasks, durable dossiers, shared knowledge, work conversations and day plan
 
 Requires BB ≥ 0.43.4 with Plugin SDK ≥ 0.5.9 and a login for your chosen model provider. Installation and startup are verified on macOS; Windows uses Ubuntu/WSL. Configure and verify source integrations and backups on each computer.
 
-This repository is currently private. Authenticate Git with a GitHub account that has access before installing; with GitHub CLI, run `gh auth login` and `gh auth setup-git` once on the new computer.
+The repository is public, so installing it does not need a GitHub account.
 
 ```sh
 bb plugin install git:https://github.com/kreodont/bb-plugin-247c.git@main
@@ -28,7 +28,7 @@ resume from each source's last successful checkpoint.
 
 ## The panel
 
-The panel has three places and one search field.
+The panel has four places and one search field.
 
 - **Tasks** shows everything in one list. **Needs you** comes first: session time to confirm, changes to review, chats where the agent has answered, and anything that failed. Below it are the tasks an agent is working on, open tasks, tasks **Waiting for someone** with the reason and the number of days, and closed tasks. Each open task has one row.
 - **Day** shows reported time. A strip gives the total for every day of the week. Choose a day to edit its entries, or **Week** for totals by task.
