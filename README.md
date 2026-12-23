@@ -2,6 +2,75 @@
 
 Local tasks, durable dossiers, shared knowledge, work conversations and day planning. Each computer has its own independent SQLite database.
 
+## What it can access, and what it cannot promise
+
+247C is a local database and a panel inside BB. It has no server, needs no
+sign-up and sends no telemetry. Nothing goes to the author. Do not take this on
+trust: each point names the file to check.
+
+**Your data**
+
+- Tasks, saved chats, notes, time and the source messages it has read are stored
+  in `plugins/247c/data.db` inside BB's data directory. The file is not encrypted.
+  Anyone who can use your account on this computer can read it.
+- The AI models you choose in BB see the text they work with: source messages,
+  task history and chats. They run through your own provider accounts.
+- 247C keeps and searches only the chats that belong to its tasks. The built-in
+  file editor reads and saves the files you open in it.
+
+**Your sources**
+
+- Every source is optional. Nothing is read until you configure an account.
+  Hourly checks and Automatic work are off by default ([settings.ts](settings.ts)).
+- Gmail, Slack, Jira and Google Calendar are read through the connectors of your
+  own Claude account. The collector can call only a fixed list of read operations,
+  and the code refuses any other call: see `READ_TOOLS` and `connectCalendar` in
+  [source-connectors.ts](source-connectors.ts).
+- To reach those connectors, 247C reads the saved Claude login on this computer,
+  from Keychain on macOS. The access token goes only to `api.anthropic.com` and
+  `mcp-proxy.anthropic.com`, and never to a model. The plugin itself contacts no
+  other address.
+- The collector has no built-in access to Teams, Outlook or ClickUp. They need a
+  local script of your own. An optional calendar script or knowledge tool starts
+  only if you set its path.
+
+**Your agents**
+
+- A worker runs in an ordinary BB chat, with the account, tools and permissions
+  you chose. It is told to show the result itself and to ask before it sends,
+  changes or publishes anything outside
+  ([automation-prompts.ts](automation-prompts.ts)).
+- That is an instruction, not a lock. 247C does not intercept the tools an agent
+  already has. If an agent must never send mail, take that permission away in the
+  provider's own settings.
+- After you finish a chat, a separate recorder writes down what was decided. It
+  uses a model from another family when one is available
+  ([recorder.ts](recorder.ts)). Every fact needs a quote that appears word for word
+  in the saved chat, and anything recorded as your instruction must be your own
+  words. Otherwise the code refuses the record ([conversation.ts](conversation.ts)).
+- Proposed task changes wait until you accept them. If you turn on Automatic
+  work, they are accepted automatically, except reported time.
+
+**What it cannot promise**
+
+- An agent can be wrong. A quote proves that something was said, not that it is
+  true. Open the source before you act on a result.
+- BB runs plugins with full trust: 247C has the same rights on your computer as BB
+  itself. Read the code, or ask an agent you trust to review it, before you install
+  or update. 247C never updates itself.
+- This is a personal open-source project under the [MIT license](LICENSE), without
+  a warranty.
+
+To see every address in the plugin's code, run this in a clone of the repository.
+It should list the two Anthropic hosts and one documentation link:
+
+```sh
+git grep -nE "https?://[a-z]" -- '*.ts' '*.tsx' ':!*test*' ':!components'
+```
+
+`bb plugin disable 247c` stops the plugin. `bb plugin remove 247c` also deletes its
+database and settings, so make a [backup](docs/recovery.md) first if you need them.
+
 ## Install on another computer
 
 Requires BB ≥ 0.43.4 with Plugin SDK ≥ 0.5.9 and a login for your chosen model provider. Installation and startup are verified on macOS; Windows uses Ubuntu/WSL. Configure and verify source integrations and backups on each computer.
