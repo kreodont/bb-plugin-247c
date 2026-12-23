@@ -9,6 +9,7 @@ import { localDay, shiftDay } from "./day-contracts.js";
 import { usePlanningTimeZone } from "./day-zone.js";
 import { cn } from "./lib/utils.js";
 import { useUxRpc } from "./ux-app.js";
+import { timeUntil, useNow } from "./waiting-age.js";
 import { scheduledInstant, wallMinute, type WaitingChange, type WaitingSchedule } from "./waiting-schedule.js";
 
 function formatCheck(schedule: WaitingSchedule, timeZone: string) {
@@ -27,7 +28,7 @@ type Props = { task: Dossier["task"]; schedule?: WaitingSchedule; refresh: () =>
 type Editor = { revision: number; zone: string; schedule?: WaitingSchedule };
 
 export function WaitingScheduleControl({ task, schedule, refresh, compact, disabled }: Props) {
-  const zone = usePlanningTimeZone();
+  const zone = usePlanningTimeZone(), now = useNow();
   const [editor, setEditor] = useState<Editor>();
   const [busy, setBusy] = useState(false);
   if (task.status !== "waiting" && !schedule) return null;
@@ -35,13 +36,15 @@ export function WaitingScheduleControl({ task, schedule, refresh, compact, disab
   const issue = schedule?.state === "failed" || schedule?.state === "uncertain";
   const pending = schedule?.state === "opening" || schedule?.state === "sending";
   const label = issue ? "Check needs attention" : pending ? "Starting check…" : planned ? "Edit scheduled check" : "Schedule check";
+  // A list has room for the time left. The exact date stays in the hint.
+  const left = compact && planned ? timeUntil(schedule.dueAt, zone, now) : null;
   const hint = planned ? `${label} · ${formatCheck(schedule, zone)} (${zone})` : label;
   return <Dialog open={!!editor} onOpenChange={open => { if (!busy) setEditor(open ? { revision: task.revision, zone, schedule } : undefined); }}>
     <DialogTrigger asChild>
-      <button type="button" aria-label={label} title={hint} disabled={disabled || pending}
-        className={cn(buttonVariants({ size: "sm", variant: compact && !issue && !pending ? "ghost" : "outline" }), "shrink-0", compact && !issue && !pending && "w-8 px-0",
+      <button type="button" aria-label={left ? `${label}, ${left}` : label} title={hint} disabled={disabled || pending}
+        className={cn(buttonVariants({ size: "sm", variant: compact && !issue && !pending ? "ghost" : "outline" }), "shrink-0", compact && !issue && !pending && (left ? "w-28 justify-start gap-1.5 px-2 text-xs font-normal tabular-nums" : "w-8 px-0"),
           issue ? "border-destructive/40 text-destructive" : compact && schedule?.kind !== "custom" ? "text-muted-foreground" : "border-sky-400/40 text-sky-700 hover:bg-sky-400/10 dark:text-sky-300")}>
-        <Icon name="Clock" aria-hidden="true" />
+        <Icon name="Clock" aria-hidden="true" />{left}
         {(!compact || issue || pending) && (planned ? <WaitingCheckTime schedule={schedule} /> : label)}
       </button>
     </DialogTrigger>

@@ -4,15 +4,26 @@ import { usePlanningTimeZone } from "./day-zone.js";
 
 export function waitingDays(since: string | null | undefined, timeZone: string, now = new Date()): number | null {
   if (!since || !Number.isFinite(Date.parse(since))) return null;
-  // Compare calendar dates, not 24-hour durations: DST and the local midnight
-  // boundary must behave like the rest of the day planner.
+  return Math.max(0, calendarDays(new Date(since), now, timeZone));
+}
+// Compare calendar dates, not 24-hour durations: DST and the local midnight
+// boundary must behave like the rest of the day planner.
+function calendarDays(from: Date, to: Date, timeZone: string) {
   const day = (date: Date) => Date.parse(`${localDay(date, timeZone)}T00:00:00Z`);
-  return Math.max(0, Math.round((day(now) - day(new Date(since))) / 86_400_000));
+  return Math.round((day(to) - day(from)) / 86_400_000);
+}
+
+/** How soon a planned moment comes. A check that is due waits for a free worker. */
+export function timeUntil(dueAt: string, timeZone: string, now = new Date()): string {
+  const due = new Date(dueAt), minutes = Math.ceil((due.getTime() - now.getTime()) / 60_000), days = calendarDays(now, due, timeZone);
+  if (minutes <= 0) return "queued";
+  if (days === 0) return minutes < 60 ? `in ${minutes} min` : `in ${Math.round(minutes / 60)} h`;
+  return days === 1 ? "tomorrow" : `in ${days} days`;
 }
 
 const age = (days: number) => days === 0 ? "today" : `${days} ${days === 1 ? "day" : "days"}`;
-function useWaitingAge(since?: string | null, label = "Waiting since") {
-  const timeZone = usePlanningTimeZone();
+/** The current time, refreshed every minute and when the window comes back. */
+export function useNow() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const refresh = () => setNow(new Date());
@@ -25,6 +36,10 @@ function useWaitingAge(since?: string | null, label = "Waiting since") {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
+  return now;
+}
+function useWaitingAge(since?: string | null, label = "Waiting since") {
+  const timeZone = usePlanningTimeZone(), now = useNow();
   const days = waitingDays(since, timeZone, now);
   const title = days === null ? "Waiting start date is unavailable" : `${label} ${new Intl.DateTimeFormat("en-GB", {
     timeZone, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",

@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { PlanningTimeZone } from "./day-zone.js";
-import { WaitingAge, WaitingStatus, waitingDays } from "./waiting-age.js";
+import { timeUntil, WaitingAge, WaitingStatus, waitingDays } from "./waiting-age.js";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -41,4 +41,13 @@ it("shortens the age for lists and explains it in the tooltip", () => {
   render(<PlanningTimeZone.Provider value="UTC"><WaitingAge since="2026-10-06T10:00:00Z" /><WaitingAge since="2026-10-12T10:00:00Z" label="Chat open since" /></PlanningTimeZone.Provider>);
   expect(screen.getByText("6 days").title).toBe("Waiting since 6 Oct 2026, 10:00 (UTC)");
   expect(screen.getByText("today").title).toBe("Chat open since 12 Oct 2026, 10:00 (UTC)");
+});
+
+it("counts down to a planned check in calendar days, then hours and minutes", () => {
+  const now = new Date("2026-12-23T10:45:00Z"), left = (dueAt: string) => timeUntil(dueAt, "Asia/Tokyo", now);
+  expect(left("2027-01-23T00:00:00Z")).toBe("in 31 days"); expect(left("2026-12-25T00:00:00Z")).toBe("in 2 days");
+  // Less than a day away, but on the next calendar date.
+  expect(left("2026-12-24T00:00:00Z")).toBe("tomorrow");
+  expect(left("2026-12-23T14:00:00Z")).toBe("in 3 h"); expect(left("2026-12-23T11:15:00Z")).toBe("in 30 min");
+  expect(left("2026-12-23T10:45:00Z")).toBe("queued"); expect(left("2026-12-20T00:00:00Z")).toBe("queued");
 });

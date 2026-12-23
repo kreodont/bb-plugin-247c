@@ -1430,13 +1430,13 @@ it("schedules, edits and cancels a waiting check in the list without opening the
   fireEvent.click(dialog.getByRole("button", { name: "Schedule" }));
   await slot.findByText(/Check · 5 Jun 2099, 12:45/);
   expect(f.repo.waitingSchedule(task.id)).toMatchObject({ dueAt: "2099-06-05T11:45:00.000Z" });
-  fireEvent.click(slot.getByRole("button", { name: "Edit scheduled check" }));
+  fireEvent.click(slot.getByRole("button", { name: /^Edit scheduled check, in \d+ days$/ }));
   dialog = within(await slot.findByRole("dialog"));
   expect((dialog.getByLabelText("Time") as HTMLInputElement).value).toBe("12:45");
   fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "16:30" } });
   fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
   await slot.findByText(/Check · 5 Jun 2099, 16:30/);
-  fireEvent.click(slot.getByRole("button", { name: "Edit scheduled check" }));
+  fireEvent.click(slot.getByRole("button", { name: /^Edit scheduled check, in \d+ days$/ }));
   dialog = within(await slot.findByRole("dialog"));
   fireEvent.click(dialog.getByRole("button", { name: "Cancel check" }));
   await slot.findByRole("button", { name: "Schedule check" });

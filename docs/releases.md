@@ -1,3 +1,9 @@
+# 0.6.1
+
+Waiting tasks show the time left until their next check beside the clock, for
+example **in 12 days** or **tomorrow**. Select it to change the date. The exact
+time stays in its hint. No database migration is required.
+
 # 0.6.0
 
 The panel now has four places, **Tasks**, **Day**, **Updates** and **System**,

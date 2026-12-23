@@ -30,7 +30,7 @@ resume from each source's last successful checkpoint.
 
 The panel has four places and one search field.
 
-- **Tasks** shows everything in one list. **Needs you** comes first: session time to confirm, changes to review, chats where the agent has answered, and anything that failed. Below it are the tasks an agent is working on, open tasks, tasks **Waiting for someone** with the reason and the number of days, and closed tasks. Each open task has one row.
+- **Tasks** shows everything in one list. **Needs you** comes first: session time to confirm, changes to review, chats where the agent has answered, and anything that failed. Below it are the tasks an agent is working on, open tasks, tasks **Waiting for someone** with the reason, the number of days and the time left until the next check, and closed tasks. Each open task has one row.
 - **Day** shows reported time. A strip gives the total for every day of the week. Choose a day to edit its entries, or **Week** for totals by task.
 - **Updates** shows when mail, messages, issues and the calendar were last checked, and turns red when a check fails. Open it for coverage, history and a manual check.
 - **System** (the gear) holds what runs behind the tasks: automatic work, checks of long waits, backlog review, notes and UX recording. Each row shows its current state.
