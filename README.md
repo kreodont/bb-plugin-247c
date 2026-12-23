@@ -2,7 +2,8 @@
 
 Local tasks, durable dossiers, shared knowledge, work conversations and day planning. Each computer has its own independent SQLite database.
 
-**A tour in under two minutes**, with sound and fictional data:
+**A tour in under two minutes**, with fictional data. The player starts muted, so
+turn the sound on:
 
 https://github.com/user-attachments/assets/8261454c-dcab-43b8-b2e2-c6281de381cf
 
