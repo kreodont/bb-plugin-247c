@@ -68,12 +68,32 @@ trust: the code is here, and the key points name the file to check.
 - This is a personal open-source project under the [MIT license](LICENSE), without
   a warranty.
 
-To see every address in the plugin's code, run this in a clone of the repository.
-It should list the two Anthropic hosts and one documentation link:
+**Check the addresses yourself**
+
+This command lists every web address written in the code the plugin runs. Start it
+in a downloaded copy of the repository:
 
 ```sh
-git grep -nE "https?://[a-z]" -- '*.ts' '*.tsx' ':!*test*' ':!components'
+git grep -ohE "https?://[a-z.-]+" -- '*.ts' '*.tsx' ':!*test*' | sort -u
 ```
+
+It prints three lines:
+
+```text
+https://api.anthropic.com
+https://developers.google.com
+https://mcp-proxy.anthropic.com
+```
+
+- `api.anthropic.com` gives the list of connectors in your Claude account.
+- `mcp-proxy.anthropic.com` passes the read requests to Gmail, Slack, Jira and
+  Google Calendar.
+- `developers.google.com` is a documentation link in a comment. The plugin never
+  opens it.
+
+Any other server named in the code would be listed here. Tests are left out, because
+their addresses are only samples. An address assembled from pieces would not show
+up, so this is a quick check, not a proof.
 
 `bb plugin disable 247c` stops the plugin. `bb plugin remove 247c` also deletes its
 database and settings, so make a [backup](docs/recovery.md) first if you need them.
