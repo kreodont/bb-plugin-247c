@@ -6,7 +6,6 @@ import { connectionAttemptSchema } from "./source-diagnostics.js";
 import { editorRpcContract } from "./file-editor/contracts.js";
 import { reviewFailuresSchema } from "./review-failures-contracts.js";
 import { taskStatuses } from "./task-status.js";
-import { uxRpcContract } from "./ux-contracts.js";
 import { pinnedFilesRpcContract } from "./pinned-files-contracts.js";
 import { updaterHealthSchema, updaterStartResultSchema } from "./updater-health-contracts.js";
 import { z } from "zod";
@@ -340,7 +339,6 @@ export const rpcContract = defineRpcContract({
   ...editorRpcContract,
   ...pinnedFilesRpcContract,
   reviewFailures: { input: z.object({}).strict(), output: reviewFailuresSchema },
-  ...uxRpcContract,
   scriptAnalysisStart: { input: scriptAnalysisStartSchema, output: z.object({ threadId: idSchema, state: z.string(), reused: z.boolean() }) },
   scriptAnalysisStatus: { input: z.object({ key: z.string().regex(/^[a-f0-9]{64}$/) }).strict(), output: z.object({ threadId: idSchema, state: z.string(), error: z.string().nullable(), result: scriptAnalysisResultSchema.nullable() }) },
   scriptAnalysisFinish: { input: z.object({ key: z.string().regex(/^[a-f0-9]{64}$/), error: z.string().max(2000).nullable() }).strict(), output: z.object({ ok: z.boolean() }) },

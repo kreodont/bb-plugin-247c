@@ -2,15 +2,12 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot, type CapturedPluginApp, type RenderedSlot } from "@get-bb/plugin-sdk/testing/app";
-import { UxCollector } from "./ux-client.js";
-import { UX_BUILD } from "./ux-contracts.js";
 import { PINNED_FILE_ERRORS } from "./pinned-files-contracts.js";
 
 let app: CapturedPluginApp;
 const mounts: RenderedSlot[] = [];
-let collector: UxCollector | undefined;
 beforeAll(async () => { app = await loadPluginApp(() => import("./app.js")); }, 60000);
-afterEach(() => { collector?.dispose(); collector = undefined; mounts.splice(0).forEach(m => m.lifecycle.unmount()); vi.restoreAllMocks(); });
+afterEach(() => { mounts.splice(0).forEach(m => m.lifecycle.unmount()); vi.restoreAllMocks(); });
 const file = { id: "fc6f91af-04be-4a17-8e66-2c758e26ef38", name: "Private notes", path: "/private/notes.json", hostId: "host_local" };
 function mount(compact = false, accepted: () => boolean = () => true, saveError?: string) {
   let files = [file];
@@ -30,10 +27,6 @@ it.each([false, true])("opens from an unrelated thread through the host preview 
   const slot = mount(compact);
   const trigger = within(slot.container).getByRole("button", { name: "Pinned files" });
   expect(trigger.textContent).toBe(compact ? "" : "Pinned files");
-  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-  const send = vi.fn().mockResolvedValue({ reason: "saved" });
-  collector = new UxCollector(send, () => {}, false);
-  collector.update({ enabled: true, recordingId: crypto.randomUUID(), endsAt: Date.now() + 60000, storageAvailable: true, retentionDays: 7, bytes: 0, build: UX_BUILD });
   fireEvent.click(trigger);
   const open = await within(document.body).findByRole("button", { name: "Open Private notes" });
   const calls = slot.inspection.rpcCalls.length;
@@ -42,7 +35,6 @@ it.each([false, true])("opens from an unrelated thread through the host preview 
   expect(slot.inspection.navigateCalls).toEqual([{ method: "experimental_openFilePreview", options: { target: { kind: "host", hostId: "host_local", path: file.path }, location: null } }]);
   expect(slot.inspection.rpcCalls).toHaveLength(calls + 1);
   expect(slot.inspection.rpcCalls.at(-1)?.method).toBe("pinnedFileTarget");
-  await collector.flush(); expect(send).not.toHaveBeenCalled();
   expect(slot.inspection.composer.text).toBe("");
 });
 

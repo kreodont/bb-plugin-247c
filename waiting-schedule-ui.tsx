@@ -1,14 +1,13 @@
 import { useState } from "react";
-import { useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import { Button, buttonVariants } from "./components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./components/ui/dialog.js";
 import { Icon } from "./components/ui/icon.js";
 import { Input } from "./components/ui/input.js";
-import type { Dossier } from "./contracts.js";
+import type { Dossier, rpcContract } from "./contracts.js";
 import { localDay, shiftDay } from "./day-contracts.js";
 import { usePlanningTimeZone } from "./day-zone.js";
 import { cn } from "./lib/utils.js";
-import { useUxRpc } from "./ux-app.js";
 import { timeUntil, useNow } from "./waiting-age.js";
 import { scheduledInstant, wallMinute, type WaitingChange, type WaitingSchedule } from "./waiting-schedule.js";
 
@@ -56,7 +55,7 @@ function ScheduleDialog({ task, editor, busy, setBusy, refresh, close }: Pick<Pr
   editor: Editor; busy: boolean; setBusy: (busy: boolean) => void; close: () => void;
 }) {
   const { schedule, zone, revision } = editor;
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const planned = schedule?.state === "scheduled";
   const problem = schedule?.state === "failed" || schedule?.state === "uncertain";
   const preset = (days: number) => `${shiftDay(localDay(new Date(), zone), days)}T09:00`;

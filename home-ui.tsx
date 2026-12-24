@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import { homeGroups, isNewTask, reviewKey, reviewTask, reviewTitle, unambiguous, type ChatRow, type Problem } from "./attention.js";
-import type { ReviewItem, TaskCard } from "./contracts.js";
+import type { ReviewItem, TaskCard, rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import { Input } from "./components/ui/input.js";
@@ -14,7 +14,6 @@ import { fieldNames, NewTaskPriority, ProposalCard, SyncCandidateCard, type Init
 import { reviewTime } from "./review-time-ui.js";
 import { isLiveTask, taskStatusNames } from "./task-status.js";
 import { needsAttention, SourceAlertRow, useUpdaterHealth } from "./updater-health-ui.js";
-import { useUxRpc } from "./ux-app.js";
 import { WaitingAge } from "./waiting-age.js";
 import { WaitingCheckTime, WaitingScheduleControl } from "./waiting-schedule-ui.js";
 
@@ -23,7 +22,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 
 export function ChatButton({ task, busy, opening, openChat, primary = false }: { task: Pick<TaskCard, "id" | "title" | "activeSession">; busy: boolean; opening: boolean; primary?: boolean; openChat: (id: string, existing: boolean) => Promise<void> }) {
   const existing = Boolean(task.activeSession), label = existing ? "Open chat" : "New chat";
-  return <Button data-c247-ux-action={existing ? "chat-open" : "chat-new"} size="sm" variant={primary ? "outline" : "ghost"} disabled={busy} aria-label={label}
+  return <Button size="sm" variant={primary ? "outline" : "ghost"} disabled={busy} aria-label={label}
     aria-description={task.title} onClick={() => void openChat(task.id, existing)}>
     <Icon name={existing ? "MessageSquare" : "Plus"} aria-hidden="true" />{opening ? "Opening…" : primary ? label : "Chat"}
   </Button>;
@@ -48,7 +47,7 @@ export function TaskRow({ task, refresh, chat }: { task: TaskCard; refresh: () =
 // broken, so it only asks to be acknowledged.
 const isStopped = ({ action }: Problem) => action.kind === "automation" && !action.retryable && action.dismissible;
 function ProblemRow({ problem, task, busy, action, refresh }: { problem: Problem; task?: TaskCard; busy: boolean; action: Action; refresh: () => Promise<void> }) {
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const { action: fix } = problem, quiet = isStopped(problem);
   return <Row label={`${quiet ? "Stopped chat" : "Problem"}: ${problem.title}`} marker={<Icon name={quiet ? "Archive" : "AlertCircle"} aria-hidden="true" className={quiet ? "size-4 text-muted-foreground" : "size-4 text-destructive"} />} title={problem.title}
     open={problem.taskId ? () => navigate.toPluginPanel("desk", { subPath: problem.taskId! }) : undefined}
@@ -73,7 +72,7 @@ function ChatStateRow({ chat, task, openChat, busy, opening }: { chat: ChatRow; 
 
 /** Every pending decision, with the full before/after card one click away. */
 function useDecisions(items: ReviewItem[], action: Action) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [expanded, setExpanded] = useState(new Set<string>());
   const [parts, setParts] = useState<Record<string, string[] | undefined>>({});
   const [minutes, setMinutes] = useState<Record<string, string>>({});
@@ -107,7 +106,7 @@ function DecisionDetails({ item, decisions, busy, action }: { item: ReviewItem; 
 }
 function DetailsToggle({ item, decisions }: { item: ReviewItem; decisions: Decisions }) {
   const open = decisions.isOpen(item), title = reviewTitle(item);
-  return <Button data-c247-ux-action="proposal-expand" size="sm" variant="ghost" className="w-8 px-0" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} details: ${title}`} onClick={() => decisions.toggle(item)}><Icon name={open ? "ChevronDown" : "ChevronRight"} aria-hidden="true" /></Button>;
+  return <Button size="sm" variant="ghost" className="w-8 px-0" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} details: ${title}`} onClick={() => decisions.toggle(item)}><Icon name={open ? "ChevronDown" : "ChevronRight"} aria-hidden="true" /></Button>;
 }
 
 function TimeRow({ item, decisions, busy, note, action, only }: { item: ReviewItem; decisions: Decisions; busy: boolean; note?: string; action: Action; only: boolean }) {
@@ -121,7 +120,7 @@ function TimeRow({ item, decisions, busy, note, action, only }: { item: ReviewIt
     actions={<>{!open && time && <>
       <label className="flex items-center gap-1.5 text-xs text-muted-foreground"><Input type="number" inputMode="numeric" min={0} step={1} max={time.max} aria-label={`Minutes: ${title}`} className="h-8 w-16 bg-background text-right tabular-nums text-foreground" value={time.value} disabled={busy || Boolean(item.blockedReason)} aria-invalid={Boolean(time.error)} onChange={event => decisions.setMinutes(item, event.target.value)}
         onKeyDown={event => { if (event.key === "Enter" && decisions.ready(item) && !busy) { event.preventDefault(); void decisions.accept([item]); } }} />min</label>
-      <Button data-c247-ux-action="proposal-accept" size="sm" variant={only ? "default" : "outline"} disabled={busy || !decisions.ready(item)} onClick={() => void decisions.accept([item])}>Confirm</Button></>}
+      <Button size="sm" variant={only ? "default" : "outline"} disabled={busy || !decisions.ready(item)} onClick={() => void decisions.accept([item])}>Confirm</Button></>}
       <DetailsToggle item={item} decisions={decisions} /></>}>
     {open && <DecisionDetails item={item} decisions={decisions} busy={busy} action={action} />}
   </Row>;
@@ -140,7 +139,7 @@ function ChangeRow({ item, decisions, busy, note, action }: { item: ReviewItem; 
       {!open && time && time.change.sessionMinutes !== undefined && <p>Edited session time · {formatMinutes(time.minutes)}</p>}
       {picked && <p>{plural(picked.length, "part")} selected. Unchecked parts stay pending.</p>}
       {(item.blockedReason || note || time?.error) && <p className="text-destructive">{item.blockedReason ?? time?.error ?? note}</p>}</>}
-    actions={<>{!open && <Button data-c247-ux-action="proposal-accept" size="sm" variant="outline" aria-label={`Accept: ${title}`} disabled={busy || !decisions.ready(item)} onClick={() => void decisions.accept([item])}>{fresh ? "Create" : "Accept"}</Button>}<DetailsToggle item={item} decisions={decisions} /></>}>
+    actions={<>{!open && <Button size="sm" variant="outline" aria-label={`Accept: ${title}`} disabled={busy || !decisions.ready(item)} onClick={() => void decisions.accept([item])}>{fresh ? "Create" : "Accept"}</Button>}<DetailsToggle item={item} decisions={decisions} /></>}>
     {open && <DecisionDetails item={item} decisions={decisions} busy={busy} action={action} />}
   </Row>;
 }
@@ -159,7 +158,7 @@ function ClosedTasks({ recent, chat }: { recent: number; chat: ReturnType<typeof
   </details>;
 }
 function ClosedList({ chat }: { chat: ReturnType<typeof useTaskChat> }) {
-  const rpc = useUxRpc(), [limit, setLimit] = useState(CLOSED_PAGE);
+  const rpc = useRpc<typeof rpcContract>(), [limit, setLimit] = useState(CLOSED_PAGE);
   const load = useCallback(() => rpc.call("list", { history: true }), [rpc]);
   const { data, error, refresh } = useSnapshot(load);
   if (!data) return <div className="mt-2">{error ? <ErrorNotice error={error} retry={() => void refresh()} /> : <p role="status" className="px-1 text-sm text-muted-foreground">Loading closed tasks…</p>}</div>;
@@ -172,7 +171,7 @@ function ClosedList({ chat }: { chat: ReturnType<typeof useTaskChat> }) {
 const settle = async <T,>(work: Promise<T>) => { try { return { value: await work }; } catch (cause) { return { error: cause instanceof Error ? cause.message : String(cause) }; } };
 
 export function HomePage({ createTask }: { createTask: () => void }) {
-  const rpc = useUxRpc(), chat = useTaskChat(), health = useUpdaterHealth();
+  const rpc = useRpc<typeof rpcContract>(), chat = useTaskChat(), health = useUpdaterHealth();
   const [offset, setOffset] = useState(0), [busy, setBusy] = useState(false), [failure, setFailure] = useState<string | null>(null);
   const locked = useRef(false);
   // The task list is essential. A failure elsewhere is reported in its place
@@ -213,9 +212,9 @@ export function HomePage({ createTask }: { createTask: () => void }) {
       <NeedsYou count={count} quiet={!unavailable}>
         <SourceAlertRow health={health} />
         {loud.length > 0 && <><GroupLabel>Needs repair</GroupLabel>{loud.map(problem)}</>}
-        {groups.time.length > 0 && <GroupLabel action={time.length > 1 && <Button data-c247-ux-action="proposal-accept" size="sm" className="h-7" disabled={busy} onClick={() => void decisions.accept(time)}>Confirm all · {formatMinutes(time.reduce((sum, item) => sum + (decisions.time(item)?.minutes ?? 0), 0))}</Button>}>Confirm time</GroupLabel>}
+        {groups.time.length > 0 && <GroupLabel action={time.length > 1 && <Button size="sm" className="h-7" disabled={busy} onClick={() => void decisions.accept(time)}>Confirm all · {formatMinutes(time.reduce((sum, item) => sum + (decisions.time(item)?.minutes ?? 0), 0))}</Button>}>Confirm time</GroupLabel>}
         {groups.time.map(item => <TimeRow key={reviewKey(item)} only={time.length < 2} item={item} decisions={decisions} busy={busy} note={groups.notes.get(reviewKey(item))} action={action} />)}
-        {groups.changes.length > 0 && <GroupLabel action={changes.length > 1 && <Button data-c247-ux-action="proposal-accept" size="sm" className="h-7" disabled={busy} onClick={() => void decisions.accept(changes)}>Accept all · {changes.length}</Button>}>Review changes</GroupLabel>}
+        {groups.changes.length > 0 && <GroupLabel action={changes.length > 1 && <Button size="sm" className="h-7" disabled={busy} onClick={() => void decisions.accept(changes)}>Accept all · {changes.length}</Button>}>Review changes</GroupLabel>}
         {groups.changes.map(item => <ChangeRow key={reviewKey(item)} item={item} decisions={decisions} busy={busy} note={groups.notes.get(reviewKey(item))} action={action} />)}
         {(rest > 0 || offset > 0) && <GroupLabel action={<span className="flex gap-2">{offset > 0 && <Button size="sm" variant="ghost" className="h-7" disabled={busy} onClick={() => setOffset(0)}>Back to the first</Button>}{inbox?.nextOffset != null && <Button size="sm" variant="ghost" className="h-7" disabled={busy} onClick={() => setOffset(inbox.nextOffset!)}>Show next</Button>}</span>}>{rest > 0 ? `${plural(rest, "more decision")} after these` : "The last pending decisions"}</GroupLabel>}
         {groups.answered.length > 0 && <GroupLabel>Answer in chat</GroupLabel>}

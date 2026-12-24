@@ -1,3 +1,11 @@
+# 0.6.3
+
+The usage recorder is gone. It could keep a local log of clicks and page changes
+inside 247C, to find awkward places in the panel. It was off by default and never
+sent anything. Its page, its section in the settings and the code behind them are
+removed. Files it left in `ux-recording/` are deleted when this version starts.
+Tasks, chats, notes and time do not change. No database migration is required.
+
 # 0.6.2
 
 A new work chat now starts with up to three saved notes that match its task,

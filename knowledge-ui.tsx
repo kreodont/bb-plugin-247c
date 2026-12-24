@@ -1,10 +1,9 @@
 import { useCallback, useState } from "react";
-import { experimental_FileLink as FileLink, Markdown, useBbNavigate } from "@get-bb/plugin-sdk/app";
-import type { KnowledgeEntry } from "./contracts.js";
+import { experimental_FileLink as FileLink, Markdown, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import type { KnowledgeEntry, rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Input } from "./components/ui/input.js";
 import { BackLink, date, ErrorNotice, useSnapshot } from "./desk-ui.js";
-import { useUxRpc } from "./ux-app.js";
 
 function KnowledgeBody({ entry, open }: { entry: KnowledgeEntry; open: boolean }) {
   const [expanded, setExpanded] = useState(open);
@@ -18,7 +17,7 @@ function KnowledgeBody({ entry, open }: { entry: KnowledgeEntry; open: boolean }
 
 /** Saved notes. A note found through search opens on its own. */
 export function KnowledgePage({ entryId }: { entryId?: string }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);

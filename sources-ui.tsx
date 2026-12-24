@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import type { StartInput, SyncRun, SyncSource } from "./contracts.js";
+import { useBbNavigate, useRpc, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
+import type { StartInput, SyncRun, SyncSource, rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Input } from "./components/ui/input.js";
 import { CalendarStatus } from "./day-app.js";
@@ -10,7 +10,6 @@ import { SyncCandidateCard } from "./proposal-ui.js";
 import { SourceCoverageCard } from "./source-coverage-ui.js";
 import { SourceConnectionDiagnostics } from "./source-diagnostics-ui.js";
 import { UpdaterHealthBanner, useUpdaterHealth } from "./updater-health-ui.js";
-import { useUxRpc } from "./ux-app.js";
 
 const syncStatusNames: Record<SyncRun["status"], string> = { starting: "Starting", working: "Checking sources", completed: "Check completed", partial: "Partially checked", blocked: "Check interrupted", cancelled: "Stopped" };
 const syncActive = (run?: SyncRun) => Boolean(run && ["starting", "working"].includes(run.status));
@@ -19,7 +18,7 @@ const syncActive = (run?: SyncRun) => Boolean(run && ["starting", "working"].inc
 export function SourcesPage() {
   const { data: updater, error: updaterError, refresh: refreshUpdater } = useUpdaterHealth();
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [starting, setStarting] = useState(false);
   const [manual, setManual] = useState(false);

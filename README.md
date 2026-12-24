@@ -10,8 +10,9 @@ https://github.com/user-attachments/assets/8261454c-dcab-43b8-b2e2-c6281de381cf
 ## What it can access, and what it cannot promise
 
 247C is a local database and a panel inside BB. It has no server, needs no
-sign-up and sends no telemetry. Nothing goes to the author. Do not take this on
-trust: the code is here, and the key points name the file to check.
+sign-up, sends no telemetry and keeps no log of your clicks. Nothing goes to the
+author. Do not take this on trust: the code is here, and the key points name the
+file to check.
 
 **Your data**
 
@@ -129,7 +130,7 @@ The panel has four places and one search field.
 - **Tasks** shows everything in one list. **Needs you** comes first: session time to confirm, changes to review, chats where the agent has answered, and anything that failed. Below it are the tasks an agent is working on, open tasks, tasks **Waiting for someone** with the reason, the number of days and the time left until the next check, and closed tasks. Each open task has one row.
 - **Day** shows reported time. A strip gives the total for every day of the week. Choose a day to edit its entries, or **Week** for totals by task.
 - **Updates** shows when mail, messages, issues and the calendar were last checked, and turns red when a check fails. Open it for coverage, history and a manual check.
-- **System** (the gear) holds what runs behind the tasks: automatic work, checks of long waits, backlog review, notes and UX recording. Each row shows its current state.
+- **System** (the gear) holds what runs behind the tasks: automatic work, checks of long waits, backlog review and notes. Each row shows its current state.
 
 **Find a task, chat or note** searches tasks, conversations, dossier history and notes together, from any page. **New task** is available on every page too. Links that earlier versions created to Proposals, Failed reviews, Updates and other pages still open the matching place.
 
@@ -358,9 +359,9 @@ The derived index lives in the local plugin database. It does not read pinned
 files, attachments, arbitrary workspace files, tool arguments/results, or the full
 source-export archive. Reviewer snapshot prompts and agent-only context are
 excluded. The plugin does not log search queries or result text, and the current
-query stays only in window memory, outside routes and UX recording payloads.
+query stays only in window memory, outside routes.
 
-## Navigation and local UX recording
+## Navigation
 
 **Pinned files** is available in every thread header and the 247C page header.
 Pin an existing file by absolute path (or `~/...`) and give it an optional name.
@@ -372,19 +373,11 @@ Editor** plugin to edit supported files there. Unpinning removes only the
 shortcut. 247C never opens, reads, copies, indexes or attaches the target file.
 Names, paths and the owning machine ID are stored only in the installation's
 `pinned-files.local.json`, outside task data and exported settings. The list
-survives updates but is excluded from 247C backups, source exports and UX
-recording. Configure shortcuts separately on each computer. The 247C page manages the
-list; opening requires a thread with a workspace on the file’s machine.
+survives updates but is excluded from 247C backups and source exports. Configure
+shortcuts separately on each computer. The 247C page manages the list; opening
+requires a thread with a workspace on the file’s machine.
 
 **New chat** on a task creates an empty native BB thread in the configured project and opens it immediately, using the saved work account and model (or BB project defaults). Write the first message in that thread; no starter message or task action is sent on your behalf. The task binding and instructions survive restarts, and the assistant reads the accepted dossier before task work. **Open chat** continues an existing active task conversation without starting a session. A day entry has the same shortcut under **Details**; it saves pending time edits before navigating and keeps the draft visible if saving fails.
-
-**System → UX recording** (also available in the plugin's settings) provides a local, optional usability recorder. It is off by default. **Start continuous recording** records until an explicit pause, across plugin updates and BB restarts. Existing timed studies keep their original deadline until you explicitly start continuous recording. Recording runs without a floating banner. Status, last saved time and **Something feels awkward** feedback are available on the recording page. Pause requires confirmation on the recording page. Control and recovery history shows when recording was started, paused, cleared or interrupted by storage errors. **Delete recording** stops recording and clears raw events and daily counts.
-
-The recorder stores page types, predefined action identifiers, click/scroll coordinates, viewport dimensions, UI build, sparse pointer positions (at most once per second), focus changes and selected action outcomes/durations. It records only 247C surfaces and its own controls in linked threads. It does not capture chat text, task titles, raw task/thread IDs, field values, keystrokes, screenshots, DOM snapshots or external URLs. Only a deliberately submitted feedback comment contains free text. Browsers declaring WebDriver automation are excluded. No model is invoked and no analytics service is contacted.
-
-State and bounded JSONL chunks live beside the plugin database in `ux-recording/`, separately from task records and source exports. Files are private to the local account (directory 0700, files 0600). Each chunk is at most 512 KB; raw logs rotate oldest first at 16 MB instead of stopping. Events expire within seven days, with the oldest partial hour removed early. Anonymous daily counts (actions, outcomes and errors, without coordinates, client IDs or feedback text) survive rotation for up to 90 days. Cleanup runs at startup and at least once per minute while running; a closed BB cannot record or clean up. The UI reports the last successful save. Temporary storage failures retry automatically without resetting opt-in. A bounded browser-session buffer retries recent events after frontend reload, with the same batch ID. New batches carry the actual plugin version and compatible older clients remain accepted after updates. Repeated focus changes are coalesced, and clicks and outcomes are shown separately from pointer and focus samples. Recording never blocks task operations. Long outages or a browser crash can still lose buffered samples; this is diagnostic sampling, not a complete session replay.
-
-The report summarizes common actions, page transitions, operation outcomes, rapid repeat clicks and marked moments. It keeps browser sessions separate and preserves the UI build to compare later changes. Repeated clicks and pauses need interpretation; neither cursor position nor time on a page proves user attention or frustration. Raw coordinates are retained for targeted inspection, not displayed as a heatmap. Reports are read locally on demand; there is no scheduled agent analysis.
 
 ## Stored data
 

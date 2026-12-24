@@ -16,7 +16,7 @@ export function useNavigationGuard(guard: Guard) {
   useEffect(() => register?.(() => latest.current()), [register]);
 }
 
-const systemPages = ["system", "automatic", "backlog", "knowledge", "ux"];
+const systemPages = ["system", "automatic", "backlog", "knowledge"];
 function area(path: string) {
   const page = path.split("/")[0];
   return page === "day" || page === "report" ? "day" : page === "updates" ? "updates" : systemPages.includes(page) ? "system" : "tasks";
@@ -88,22 +88,22 @@ export function NavigationFrame({ subPath, children, returnToThread, goTo, today
     <nav aria-label="247C navigation" className="@container shrink-0 border-b border-border bg-background">
       <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 @2xl:flex-nowrap">
         {goTo && <>
-          <Button data-c247-ux-action="nav-tasks" variant={current === "tasks" ? "secondary" : "ghost"} size="sm" disabled={busy} aria-current={current === "tasks" ? "page" : undefined} onClick={() => void move({ path: "tasks" })}>Tasks</Button>
+          <Button variant={current === "tasks" ? "secondary" : "ghost"} size="sm" disabled={busy} aria-current={current === "tasks" ? "page" : undefined} onClick={() => void move({ path: "tasks" })}>Tasks</Button>
           <form role="search" className="relative order-last min-w-0 basis-full @2xl:order-none @2xl:flex-1 @2xl:basis-0" onSubmit={event => { event.preventDefault(); const list = root.current?.querySelector<HTMLElement>("[data-c247-results]"); if (list?.dataset.c247Results === query.trim()) results()[0]?.click(); }}>
             <Icon name="Search" aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input ref={input} type="search" data-c247-ux-action="search" className="h-8 max-w-2xl bg-card pl-8 text-sm" maxLength={300} value={query} aria-label="Search tasks, chats and notes" placeholder="Find a task, chat or note" onChange={event => search(event.target.value)}
+            <Input ref={input} type="search" className="h-8 max-w-2xl bg-card pl-8 text-sm" maxLength={300} value={query} aria-label="Search tasks, chats and notes" placeholder="Find a task, chat or note" onChange={event => search(event.target.value)}
               onKeyDown={event => {
                 if (event.key === "Escape") { event.preventDefault(); if (query) search(""); else event.currentTarget.blur(); }
                 else if (event.key === "ArrowDown" && results().length) { event.preventDefault(); results()[0].focus(); }
               }} />
           </form>
-          {createTask && <Button data-c247-ux-action="task-create" variant="ghost" size="sm" className="px-2" aria-label="New task" onClick={createTask}><Icon name="Plus" aria-hidden="true" /><span className="hidden @3xl:inline">New task</span></Button>}
-          <Button data-c247-ux-action="nav-today" variant={current === "day" ? "secondary" : "ghost"} size="sm" className="px-2" disabled={busy} aria-label={`Day${reported ? `. Reported today: ${reported}` : ""}`} aria-current={current === "day" ? "page" : undefined} onClick={() => void move({ path: `day/${today}` })}><Icon name="Clock" aria-hidden="true" className="hidden @2xl:block" />Day{reported && <span className="tabular-nums text-muted-foreground">{reported}</span>}</Button>
-          <Button data-c247-ux-action="nav-updates" variant={current === "updates" ? "secondary" : "ghost"} size="sm" className={cn("px-2", updates && tones[updates.tone])} disabled={busy} aria-label={`Updates${updates ? `. ${updates.detail}` : ""}`} aria-current={current === "updates" ? "page" : undefined} onClick={() => void move({ path: "updates" })}>
+          {createTask && <Button variant="ghost" size="sm" className="px-2" aria-label="New task" onClick={createTask}><Icon name="Plus" aria-hidden="true" /><span className="hidden @3xl:inline">New task</span></Button>}
+          <Button variant={current === "day" ? "secondary" : "ghost"} size="sm" className="px-2" disabled={busy} aria-label={`Day${reported ? `. Reported today: ${reported}` : ""}`} aria-current={current === "day" ? "page" : undefined} onClick={() => void move({ path: `day/${today}` })}><Icon name="Clock" aria-hidden="true" className="hidden @2xl:block" />Day{reported && <span className="tabular-nums text-muted-foreground">{reported}</span>}</Button>
+          <Button variant={current === "updates" ? "secondary" : "ghost"} size="sm" className={cn("px-2", updates && tones[updates.tone])} disabled={busy} aria-label={`Updates${updates ? `. ${updates.detail}` : ""}`} aria-current={current === "updates" ? "page" : undefined} onClick={() => void move({ path: "updates" })}>
             {updates && updates.tone !== "ok" ? <Icon name="AlertCircle" aria-hidden="true" /> : <Icon name="RotateCcw" aria-hidden="true" className={cn(updates?.running ? "motion-safe:animate-spin" : "hidden @2xl:block")} />}<span title={updates?.detail}>Updates</span>{updates?.when && <span className={cn("tabular-nums", updates.tone === "ok" && "text-muted-foreground")}>{updates.when}</span>}</Button>
-          <Button data-c247-ux-action="nav-system" variant={current === "system" ? "secondary" : "ghost"} size="sm" className="w-8 px-0" disabled={busy} aria-label="System" aria-description="Automatic work, backlog review, notes and tools" aria-current={current === "system" ? "page" : undefined} onClick={() => void move({ path: "system" })}><Icon name="Settings" aria-hidden="true" /></Button>
+          <Button variant={current === "system" ? "secondary" : "ghost"} size="sm" className="w-8 px-0" disabled={busy} aria-label="System" aria-description="Automatic work, backlog review, notes and tools" aria-current={current === "system" ? "page" : undefined} onClick={() => void move({ path: "system" })}><Icon name="Settings" aria-hidden="true" /></Button>
         </>}
-        {returnToThread && <Button data-c247-ux-action="return-thread" type="button" variant="outline" size="sm" className="ml-auto" disabled={busy} aria-label="Return to thread" onClick={() => void move("thread")}><Icon name="MessageSquare" aria-hidden="true" /><span className="hidden @4xl:inline">Return to thread</span></Button>}
+        {returnToThread && <Button type="button" variant="outline" size="sm" className="ml-auto" disabled={busy} aria-label="Return to thread" onClick={() => void move("thread")}><Icon name="MessageSquare" aria-hidden="true" /><span className="hidden @4xl:inline">Return to thread</span></Button>}
       </div>
       {busy && <p role="status" className="sr-only">Saving before navigation…</p>}
       {error && <p role="alert" className="px-3 pb-2 text-sm text-destructive">{error}</p>}

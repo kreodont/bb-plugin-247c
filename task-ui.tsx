@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
-import { experimental_FileLink as FileLink, ThreadChat, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import type { Dossier, Session, StartInput } from "./contracts.js";
+import { experimental_FileLink as FileLink, ThreadChat, useBbNavigate, useRpc, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
+import type { Dossier, Session, StartInput, rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import { CustomerEditor } from "./customer-ui.js";
@@ -14,7 +14,6 @@ import { reportedTimeReviewWarning } from "./reported-time-review.js";
 import { isLiveTask, taskStatusNames } from "./task-status.js";
 import { openTaskSwitcher } from "./task-switcher.js";
 import { TaskSources } from "./task-sources-ui.js";
-import { useUxRpc } from "./ux-app.js";
 import { WaitingStatus } from "./waiting-age.js";
 import { WaitingScheduleControl } from "./waiting-schedule-ui.js";
 
@@ -24,7 +23,7 @@ type Action = (fn: () => Promise<unknown>) => Promise<boolean>;
  * dialogue. Also hosts the composer that continues a review or starts a chat
  * with a chosen account and model. */
 export function SessionDetails({ dossier, refresh, showProposals, discussionId = null, initialSessionId, composing = false }: { initialSessionId?: string; dossier: Dossier; refresh: () => Promise<void>; showProposals: () => void; discussionId?: string | null; composing?: boolean }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [selected, setSelected] = useState<string | null>(initialSessionId ?? null);
   const [starting, setStarting] = useState(composing || Boolean(discussionId));
@@ -117,13 +116,13 @@ export function SessionProposal({ dossier, sessionId, onLeave, ...props }: { dos
     {accepted && <div aria-label="Review decision" role="region" className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5">
       <p className="text-sm">The reviewed changes are saved. Choose a task to open its chat, or continue this task.</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button data-c247-ux-action="task-next" disabled={props.busy || Boolean(openingTask)} onClick={() => { onLeave?.(); openTaskSwitcher(); }}>Choose next task<Icon name="ChevronRight" /></Button>
-        <Button data-c247-ux-action="chat-open" variant="outline" disabled={props.busy || Boolean(openingTask) || Boolean(active && active.status !== "working")} onClick={() => void openChat(dossier.task.id, active?.status === "working")}><Icon name="MessageSquare" />{openingTask ? "Opening…" : "Open chat"}</Button>
-        <Button data-c247-ux-action="nav-tasks" variant="ghost" disabled={props.busy} onClick={() => { onLeave?.(); navigate.toPluginPanel("desk", { subPath: "tasks" }); }}>All tasks</Button>
+        <Button disabled={props.busy || Boolean(openingTask)} onClick={() => { onLeave?.(); openTaskSwitcher(); }}>Choose next task<Icon name="ChevronRight" /></Button>
+        <Button variant="outline" disabled={props.busy || Boolean(openingTask) || Boolean(active && active.status !== "working")} onClick={() => void openChat(dossier.task.id, active?.status === "working")}><Icon name="MessageSquare" />{openingTask ? "Opening…" : "Open chat"}</Button>
+        <Button variant="ghost" disabled={props.busy} onClick={() => { onLeave?.(); navigate.toPluginPanel("desk", { subPath: "tasks" }); }}>All tasks</Button>
       </div>
     </div>}
     {proposal ? accepted ? <details className="rounded-xl border border-border p-4">
-      <summary data-c247-ux-action="review-details" className="cursor-pointer text-sm font-medium">Accepted changes</summary>
+      <summary className="cursor-pointer text-sm font-medium">Accepted changes</summary>
       <div className="mt-4"><ProposalCard key={proposal.id} proposal={proposal} dossier={dossier} inChat={onLeave ? { leave: onLeave } : undefined} {...props} /></div>
     </details> : <ProposalCard key={proposal.id} proposal={proposal} dossier={dossier} inChat={onLeave ? { leave: onLeave } : undefined} {...props} />
       : <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">This session has no proposal yet. Its review status is in the chat details.</p>}
@@ -140,18 +139,18 @@ function Later({ title, children }: { title: string; children: () => ReactNode }
 }
 
 function TaskActions({ dossier, busy, action, refresh, showDecisions }: { dossier: Dossier; busy: boolean; action: Action; refresh: () => Promise<void>; showDecisions?: () => void }) {
-  const rpc = useUxRpc(), { openingTask, openChat } = useTaskChat(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), { openingTask, openChat } = useTaskChat(), navigate = useBbNavigate();
   const { id, status, revision } = dossier.task, live = isLiveTask(status), waiting = status === "waiting";
   const active = dossier.sessions.find(s => ACTIVE.has(s.status)), working = active?.status === "working";
   const locked = busy || Boolean(openingTask);
   const change = (next: typeof status) => void action(() => rpc.call("status", { taskId: id, status: next, revision }));
   return <section aria-label="Task actions" className="sticky top-0 z-10 -mx-2 flex flex-wrap items-center gap-2 bg-background px-2 py-2">
-    <Button data-c247-ux-action={working ? "chat-open" : "chat-new"} size="sm" disabled={locked || Boolean(active && !working)} onClick={() => void openChat(id, Boolean(working))}>
+    <Button size="sm" disabled={locked || Boolean(active && !working)} onClick={() => void openChat(id, Boolean(working))}>
       <Icon name={active && !working ? "Loading" : working ? "MessageSquare" : "Plus"} aria-hidden="true" className={active && !working ? "animate-spin motion-reduce:animate-none" : undefined} />
       {openingTask ? "Opening…" : active && !working ? active.status === "starting" ? "Starting chat…" : "Review in progress" : working ? "Open chat" : "New chat"}
     </Button>
-    {active?.status === "reviewing" && active.reviewerThreadId && <Button data-c247-ux-action="thread-review" size="sm" variant="outline" disabled={locked} onClick={() => navigate.toThread(active.reviewerThreadId!)}>Open review</Button>}
-    {showDecisions && <Button data-c247-ux-action="task-proposals" size="sm" variant="outline" onClick={showDecisions}>Review changes</Button>}
+    {active?.status === "reviewing" && active.reviewerThreadId && <Button size="sm" variant="outline" disabled={locked} onClick={() => navigate.toThread(active.reviewerThreadId!)}>Open review</Button>}
+    {showDecisions && <Button size="sm" variant="outline" onClick={showDecisions}>Review changes</Button>}
     {live ? <>
       <span title={active ? "Finish the open chat first" : undefined}><Button size="sm" variant="outline" disabled={busy || Boolean(active)} onClick={() => change("done")}><Icon name="Check" aria-hidden="true" />Complete</Button></span>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => change(waiting ? "open" : "waiting")}>{waiting ? "Resume task" : "Waiting for response"}</Button>
@@ -181,14 +180,14 @@ function Chats({ dossier, open }: { dossier: Dossier; open: (sessionId: string) 
     {!sessions.length ? <p className="text-sm text-muted-foreground">No chats yet.</p> : <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{(all ? sessions : sessions.slice(0, CHATS)).map(session => <li key={session.id} aria-label={`Chat from ${date(session.createdAt)}`} className="flex flex-wrap items-start justify-end gap-x-4 gap-y-2 px-4 py-3">
       <div className="min-w-0 flex-[1_1_14rem] text-sm"><p><time dateTime={session.createdAt}>{date(session.createdAt)}</time><span className={cn("ml-2 text-xs", session.status === "blocked" ? "text-destructive" : "text-muted-foreground")}>{chatStates[session.status]}</span></p>
         {(session.error || session.extraction) && <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">{session.error ?? session.extraction!.rationale}</p>}</div>
-      <div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => open(session.id)}>Details</Button>{session.workerThreadId && <Button data-c247-ux-action="chat-open" size="sm" variant="ghost" onClick={() => navigate.toThread(session.workerThreadId!)}><Icon name="MessageSquare" aria-hidden="true" />Chat</Button>}</div>
+      <div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => open(session.id)}>Details</Button>{session.workerThreadId && <Button size="sm" variant="ghost" onClick={() => navigate.toThread(session.workerThreadId!)}><Icon name="MessageSquare" aria-hidden="true" />Chat</Button>}</div>
     </li>)}{!all && sessions.length > CHATS && <li className="px-4 py-2"><Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {sessions.length}</Button></li>}</ul>}
   </section>;
 }
 
 const RECORDS = 5;
 function History({ dossier, busy, action, discuss }: { dossier: Dossier; busy: boolean; action: Action; discuss: (sessionId: string) => void }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [all, setAll] = useState(false), [adding, setAdding] = useState(false), [note, setNote] = useState("");
   const [kind, setKind] = useState<Dossier["facts"][number]["kind"]>("description");
   const requestId = useRef(crypto.randomUUID());
@@ -200,12 +199,12 @@ function History({ dossier, busy, action, discuss }: { dossier: Dossier; busy: b
     if (await action(() => rpc.call("note", { taskId: dossier.task.id, revision: dossier.task.revision, kind, text: note, requestId: requestId.current }))) { setNote(""); setAdding(false); requestId.current = crypto.randomUUID(); }
   }
   const propose = (fact: Dossier["facts"][number], field: "summary" | "nextStep") => action(() => rpc.call("propose", { taskId: dossier.task.id, revision: dossier.task.revision, requestId: crypto.randomUUID(), draft: { rationale: field === "summary" ? "Use this record as the current task summary." : "Save the explicitly stated next step.", confidence: 1, changes: { [field]: { value: fact.text, evidenceRefs: [fact.id] } } } }));
-  return <section aria-label="History"><Heading count={facts.length || undefined} action={live && !adding && <Button data-c247-ux-action="task-note" size="sm" variant="ghost" onClick={() => setAdding(true)}><Icon name="Plus" aria-hidden="true" />Add a note</Button>}>History</Heading>
+  return <section aria-label="History"><Heading count={facts.length || undefined} action={live && !adding && <Button size="sm" variant="ghost" onClick={() => setAdding(true)}><Icon name="Plus" aria-hidden="true" />Add a note</Button>}>History</Heading>
     <div className="space-y-3">
-      {adding && <form className="rounded-xl border border-border bg-card p-4" onSubmit={addNote}><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><label className="text-sm font-medium" htmlFor="new-note">New note</label><select aria-label="Record type" className="rounded-md border border-input bg-transparent px-2 py-1 text-xs" value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{Object.entries(factNames).filter(([key]) => key !== "artifact").map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></div><textarea id="new-note" autoFocus rows={3} maxLength={12000} className={textareaClass} value={note} onChange={event => setNote(event.target.value)} placeholder="A fact, decision or important detail to keep…" /><div className="mt-3 flex justify-end gap-2"><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setAdding(false)}>Cancel</Button><Button data-c247-ux-action="task-note" size="sm" disabled={busy || !note.trim()} type="submit">Save note</Button></div>{active && <p className="mt-2 text-xs text-muted-foreground">A new note changes the dossier and stops a session using the old context.</p>}</form>}
+      {adding && <form className="rounded-xl border border-border bg-card p-4" onSubmit={addNote}><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><label className="text-sm font-medium" htmlFor="new-note">New note</label><select aria-label="Record type" className="rounded-md border border-input bg-transparent px-2 py-1 text-xs" value={kind} onChange={event => setKind(event.target.value as typeof kind)}>{Object.entries(factNames).filter(([key]) => key !== "artifact").map(([key, title]) => <option key={key} value={key}>{title}</option>)}</select></div><textarea id="new-note" autoFocus rows={3} maxLength={12000} className={textareaClass} value={note} onChange={event => setNote(event.target.value)} placeholder="A fact, decision or important detail to keep…" /><div className="mt-3 flex justify-end gap-2"><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setAdding(false)}>Cancel</Button><Button size="sm" disabled={busy || !note.trim()} type="submit">Save note</Button></div>{active && <p className="mt-2 text-xs text-muted-foreground">A new note changes the dossier and stops a session using the old context.</p>}</form>}
       {facts.length > 0 && <ol className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{(all ? facts : facts.slice(0, RECORDS)).map(fact => <li key={fact.id} className="group px-4 py-3">
         <div className="flex min-h-6 flex-wrap items-center gap-x-2 text-xs text-muted-foreground"><span>{factNames[fact.kind]}</span><time dateTime={fact.createdAt}>{date(fact.createdAt)}</time>
-          {live && <span className="ml-auto flex gap-1 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"><Button data-c247-ux-action="task-summary" variant="ghost" size="sm" className="h-6 px-2" disabled={busy} onClick={() => void propose(fact, "summary")}>Propose as summary</Button>{["explicit_next_step", "user_instruction"].includes(fact.kind) && <Button data-c247-ux-action="task-next-step" variant="ghost" size="sm" className="h-6 px-2" disabled={busy} onClick={() => void propose(fact, "nextStep")}>Propose as next step</Button>}</span>}</div>
+          {live && <span className="ml-auto flex gap-1 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"><Button variant="ghost" size="sm" className="h-6 px-2" disabled={busy} onClick={() => void propose(fact, "summary")}>Propose as summary</Button>{["explicit_next_step", "user_instruction"].includes(fact.kind) && <Button variant="ghost" size="sm" className="h-6 px-2" disabled={busy} onClick={() => void propose(fact, "nextStep")}>Propose as next step</Button>}</span>}</div>
         <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{fact.text}</p>
       </li>)}{!all && facts.length > RECORDS && <li className="px-4 py-2"><Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {facts.length}</Button></li>}</ol>}
       {past.length > 0 && <Later title={`Past changes · ${past.length}`}>{() => past.map(p => <ProposalCard discuss={discuss} key={p.id} proposal={p} dossier={dossier} busy={busy} action={action} />)}</Later>}
@@ -226,7 +225,7 @@ function Files({ dossier }: { dossier: Dossier }) {
 /** Everything about one task in reading order: what it is, what is waiting for
  * a decision, where it stands, then its chats and history. */
 export function TaskPage({ taskId, returnTo, threadId, initialSessionId, showSessionProposal = false }: { taskId: string; returnTo?: string; threadId?: string; initialSessionId?: string; showSessionProposal?: boolean }) {
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const composing = initialSessionId === "new", sessionId = composing ? undefined : initialSessionId;
   const [discussionId, setDiscussionId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [mutationError, setMutationError] = useState<string | null>(null);

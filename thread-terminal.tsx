@@ -4,8 +4,6 @@ import { toast } from "sonner";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import { threadActionClass } from "./thread-action-style.js";
-import { UxScope } from "./ux-app.js";
-import { beginUxAction } from "./ux-client.js";
 
 const TERMINAL_TITLE = "247C · Terminal";
 const pending = new Map<string, Promise<string>>();
@@ -37,24 +35,21 @@ function ThreadTerminal({ threadId, isCompactViewport }: PluginThreadHeaderActio
   async function open() {
     if (opening.current) return;
     opening.current = true; setBusy(true);
-    const finish = beginUxAction("thread-terminal");
     try {
       if (typeof navigate.experimental_openTerminal !== "function") throw new Error("Update BB to open terminals from this button.");
       const terminalId = await terminalForThread(sdk, threadId);
       // A late reply must not open the old thread's terminal in another chat.
       if (!mounted.current) return;
       if (!await navigate.experimental_openTerminal({ terminalId })) throw new Error("The terminal could not be shown. Check that this thread has an available workspace and its default shell is available, then try again.");
-      finish("ok");
     } catch (error) {
-      finish("error");
       if (mounted.current) toast.error("Could not open terminal", { description: error instanceof Error ? error.message : "Try again." });
     } finally { opening.current = false; if (mounted.current) setBusy(false); }
   }
-  return <UxScope page="thread" view={threadId}><span title="Open terminal in this thread's workspace" className="inline-flex"><Button type="button" size="sm" variant="outline"
-    data-c247-ux-action="thread-terminal" aria-label="Open terminal"
+  return <span title="Open terminal in this thread's workspace" className="inline-flex"><Button type="button" size="sm" variant="outline"
+    aria-label="Open terminal"
     className={threadActionClass("terminal", isCompactViewport)} disabled={busy} onClick={() => void open()}>
     <Icon name={busy ? "Loading" : "Terminal"} aria-hidden="true" />{!isCompactViewport && "Terminal"}
-  </Button></span></UxScope>;
+  </Button></span>;
 }
 
 export function ThreadTerminalAction(props: PluginThreadHeaderActionProps) {

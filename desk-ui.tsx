@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useBbNavigate, useRealtime, useRealtimeConnectionState, experimental_NewThreadComposer as NewThreadComposer } from "@get-bb/plugin-sdk/app";
-import type { Session, SyncSource, TaskCard } from "./contracts.js";
+import { useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc, experimental_NewThreadComposer as NewThreadComposer } from "@get-bb/plugin-sdk/app";
+import type { Session, SyncSource, TaskCard, rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import { cn } from "./lib/utils.js";
-import { beginUxAction } from "./ux-client.js";
-import { useUxRpc } from "./ux-app.js";
 
 export const ACTIVE = new Set(["starting", "working", "collecting", "review_starting", "reviewing", "repair_starting"]);
 const statusNames: Record<Session["status"], string> = { starting: "Starting", working: "In progress", collecting: "Reading the result", review_starting: "Starting verification", reviewing: "Independent verification", repair_starting: "Addressing findings", awaiting_approval: "Awaiting your decision", applied: "Dossier updated", rejected: "Proposal rejected", blocked: "Needs attention", cancelled: "Stopped", completed: "Review completed" };
@@ -69,7 +67,7 @@ export function useSnapshot<T>(load: () => Promise<T>) {
 }
 
 export function ProjectThreadComposer({ purpose = "work", ...props }: ComponentProps<typeof NewThreadComposer> & { purpose?: "work" | "sync" }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const load = useCallback(() => rpc.call("threadProject", {}), [rpc]);
   const { data, error, refresh } = useSnapshot(load);
   if (error) return <ErrorNotice error={error} retry={() => void refresh()} />;
@@ -78,20 +76,19 @@ export function ProjectThreadComposer({ purpose = "work", ...props }: ComponentP
 }
 
 export function useTaskChat() {
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const [openingTask, setOpeningTask] = useState<string | null>(null);
   const opening = useRef(false), chatRequests = useRef(new Map<string, string>()), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   async function openChat(taskId: string, existing: boolean) {
     if (opening.current) return;
-    const finish = beginUxAction(existing ? "chat-open" : "chat-new");
     opening.current = true; setOpeningTask(taskId);
     const requestId = chatRequests.current.get(taskId) ?? crypto.randomUUID(); chatRequests.current.set(taskId, requestId);
     try {
       const session = await rpc.call("openChat", { taskId, requestId });
       if (!session.workerThreadId) throw new Error(session.error || "The chat is still starting. Try again.");
-      if (mounted.current) { navigate.toThread(session.workerThreadId); finish("ok"); }
-    } catch (cause) { finish("error"); toast.error("Could not open the work chat", { description: cause instanceof Error ? cause.message : String(cause) }); }
+      if (mounted.current) navigate.toThread(session.workerThreadId);
+    } catch (cause) { toast.error("Could not open the work chat", { description: cause instanceof Error ? cause.message : String(cause) }); }
     finally { opening.current = false; if (mounted.current) setOpeningTask(null); }
   }
   return { openingTask, openChat };
@@ -117,7 +114,7 @@ export function Row({ label, marker, title, open, line, meta, actions, children,
       {marker !== undefined && <span className="flex h-5 w-4 shrink-0 items-center justify-center">{marker}</span>}
       <div className="flex min-w-0 flex-1 flex-wrap items-start justify-end gap-x-4 gap-y-2">
         <div className="min-w-0 flex-[1_1_16rem]">
-          {open ? <button type="button" data-c247-ux-action="task-open" data-c247-result={result ? "" : undefined} onClick={open} className="line-clamp-2 w-full break-words rounded text-left text-sm font-medium leading-5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{title}</button>
+          {open ? <button type="button" data-c247-result={result ? "" : undefined} onClick={open} className="line-clamp-2 w-full break-words rounded text-left text-sm font-medium leading-5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{title}</button>
             : <p className="line-clamp-2 break-words text-sm font-medium leading-5">{title}</p>}
           {line && <div className="mt-0.5 text-xs leading-5 text-muted-foreground">{line}</div>}
         </div>
@@ -129,7 +126,7 @@ export function Row({ label, marker, title, open, line, meta, actions, children,
 }
 
 export function BackLink({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return <Button data-c247-ux-action="back" variant="ghost" size="sm" className="-ml-3 max-w-full text-muted-foreground" onClick={onClick}><Icon name="ChevronLeft" aria-hidden="true" /><span className="truncate">{children}</span></Button>;
+  return <Button variant="ghost" size="sm" className="-ml-3 max-w-full text-muted-foreground" onClick={onClick}><Icon name="ChevronLeft" aria-hidden="true" /><span className="truncate">{children}</span></Button>;
 }
 
 export function Switch({ label, on, disabled, change }: { label: string; on: boolean; disabled?: boolean; change: () => void }) {

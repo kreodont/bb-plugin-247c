@@ -1,12 +1,11 @@
-import { useCallback, useState } from "react";
-import { useBbNavigate, useRealtime } from "@get-bb/plugin-sdk/app";
+import { useState } from "react";
+import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { useAutomaticWork } from "./automatic-work-ui.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import type { IconName } from "./components/ui/icon.js";
-import { ErrorNotice, Row, Section, Switch, useSnapshot } from "./desk-ui.js";
-import { useUxRpc } from "./ux-app.js";
+import { ErrorNotice, Row, Section, Switch } from "./desk-ui.js";
 
 const marker = (name: IconName) => <Icon name={name} aria-hidden="true" className="size-4 text-muted-foreground" />;
 
@@ -14,10 +13,7 @@ const marker = (name: IconName) => <Icon name={name} aria-hidden="true" classNam
  * so nothing here needs a visit just to check on it. */
 export function SystemPage() {
   const navigate = useBbNavigate();
-  const { rpc, state, error, refresh } = useAutomaticWork(), uxRpc = useUxRpc();
-  const loadUx = useCallback(() => uxRpc.call("uxState", {}), [uxRpc]);
-  const ux = useSnapshot(loadUx);
-  useRealtime("ux-changed", ux.refresh);
+  const { rpc, state, error, refresh } = useAutomaticWork();
   const [busy, setBusy] = useState(false);
   async function change(work: () => Promise<unknown>) {
     if (busy) return;
@@ -42,7 +38,6 @@ export function SystemPage() {
     <Section title="Tools">
       <Row label="Backlog review" marker={marker("ListTodo")} title="Backlog review" open={() => go("backlog")} line={<p>Ask an agent which tasks can be closed and which still need work</p>} actions={open("backlog review", "backlog")} />
       <Row label="Notes" marker={marker("FileText")} title="Notes" open={() => go("knowledge")} line={<p>Knowledge saved from chats and imported documents</p>} actions={open("notes", "knowledge")} />
-      <Row label="UX recording" marker={marker("Eye")} title="UX recording" open={() => go("ux")} line={<p>{ux.data ? ux.data.enabled ? "Recording clicks on this machine" : "Off" : "Local record of how this panel is used"}</p>} actions={open("UX recording", "ux")} />
     </Section>
   </div></div>;
 }

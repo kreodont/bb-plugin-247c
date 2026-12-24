@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useBbNavigate, useRealtime, type PluginThreadHeaderActionProps } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate, useRealtime, useRpc, type PluginThreadHeaderActionProps } from "@get-bb/plugin-sdk/app";
+import type { rpcContract } from "./contracts.js";
 import { toast } from "sonner";
-import { useUxRpc } from "./ux-app.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import { BackLink, Row, Section } from "./desk-ui.js";
@@ -10,7 +10,7 @@ import type { automationStateSchema } from "./automation-contracts.js";
 import type { z } from "zod";
 
 export function useAutomaticWork() {
-  const rpc = useUxRpc(), [state, setState] = useState<z.infer<typeof automationStateSchema>>(), [error, setError] = useState("");
+  const rpc = useRpc<typeof rpcContract>(), [state, setState] = useState<z.infer<typeof automationStateSchema>>(), [error, setError] = useState("");
   const mounted = useRef(true);
   const refresh = useCallback(async () => {
     try { const value = await rpc.call("automationState", {}); if (mounted.current) { setState(value); setError(""); } }
@@ -48,7 +48,7 @@ export function AutomaticWorkPage() {
   </div></div>;
 }
 export function ThreadFinishWithoutTimeAction({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
-  const rpc = useUxRpc(), [visible, setVisible] = useState(false), [busy, setBusy] = useState(false), [sessionId, setSessionId] = useState("");
+  const rpc = useRpc<typeof rpcContract>(), [visible, setVisible] = useState(false), [busy, setBusy] = useState(false), [sessionId, setSessionId] = useState("");
   const refresh = useCallback(async () => { const { session } = await rpc.call("threadSession", { threadId }); setVisible(session?.mode === "conversation" && session.workerThreadId === threadId && session.status === "working"); setSessionId(session?.id ?? ""); }, [rpc, threadId]);
   useEffect(() => { void refresh().catch(() => setVisible(false)); }, [refresh]);
   useRealtime("desk-changed", () => void refresh().catch(() => setVisible(false)));

@@ -1,12 +1,10 @@
 import { isLiveTask, taskStatusNames } from "./task-status.js";
 import { WaitingStatus } from "./waiting-age.js";
-import { beginUxAction } from "./ux-client.js";
-import { useUxRpc } from "./ux-app.js";
 import { usePlanningTimeZone } from "./day-zone.js";
 import { sortDayItems } from "./day-sort.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { useBbNavigate, useRealtime, useRealtimeConnectionState } from "@get-bb/plugin-sdk/app";
-import type { TaskCard } from "./contracts.js";
+import { useBbNavigate, useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
+import type { TaskCard, rpcContract } from "./contracts.js";
 import { dayDateSchema, dayRpcContract, formatMinutes, localDay, parseMinutes, shiftDay, type DayItem, type DayView, type ReportedChange, type TimeReport } from "./day-contracts.js";
 import { z } from "zod";
 import { Button } from "./components/ui/button.js";
@@ -42,7 +40,7 @@ type Flush = () => Promise<boolean>;
 
 function DayPlannerControl({ date, beforeStart, refreshDay }: { date: string; beforeStart: Flush; refreshDay: () => Promise<void> }) {
   const timeZone = usePlanningTimeZone();
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const read = useCallback(() => rpc.call("dayPlannerState", {}), [rpc]);
   const { data, error, refresh } = useDaySnapshot(read);
   const [busy, setBusy] = useState(false), [mutationError, setMutationError] = useState<string | null>(null);
@@ -75,7 +73,7 @@ function DayPlannerControl({ date, beforeStart, refreshDay }: { date: string; be
 
 export function CalendarStatus({ date }: { date?: string }) {
   const timeZone = usePlanningTimeZone();
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const read = useCallback(() => rpc.call("calendarState", {}), [rpc]);
   const { data, error, refresh } = useDaySnapshot(read);
   const [busy, setBusy] = useState(false), [mutationError, setMutationError] = useState<string | null>(null);
@@ -115,7 +113,7 @@ function ReportedOrigin({ changes, timeZone }: { changes: ReportedChange[]; time
 
 function ItemHistory({ id }: { id: string }) {
   const timeZone = usePlanningTimeZone();
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [offset, setOffset] = useState(0);
   const read = useCallback(() => rpc.call("dayHistory", { id, offset }), [rpc, id, offset]);
   const { data, error } = useDaySnapshot(read);
@@ -128,7 +126,7 @@ function DayRow({ item, refresh, register, openTask, openDay, openChat, hasActiv
   openChat: (id: string, existing: boolean) => Promise<void>; hasActiveChat: boolean; chatBusy: boolean;
 }) {
   const timeZone = usePlanningTimeZone();
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [draft, setDraft] = useState({ planned: inputTime(item.plannedMinutes), reported: inputTime(item.reportedMinutes), step: item.step, reportedDate: item.reportedDate, reportedWorkSummary: summaryDraft(item) });
   const [fields, setFields] = useState<Set<keyof typeof draft>>(new Set());
   const [baseRevision, setBaseRevision] = useState(item.revision), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -240,7 +238,7 @@ function DayRow({ item, refresh, register, openTask, openDay, openChat, hasActiv
           {item.reportedMode === "estimate" && item.reportedMinutes !== null && <div className="flex flex-wrap items-center gap-2"><p className="min-w-48 flex-1">{item.reportedEstimate?.reason}</p><Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => void save({ reportedMinutes: item.reportedMinutes })}>Confirm reported</Button></div>}
         </div>
       </div>
-      <div className="shrink-0 text-right"><Input data-c247-ux-action="reported-edit" ref={reportedInput} aria-label={`Reported: ${item.title}`} className="h-8 w-20 bg-background text-right tabular-nums" placeholder="—" {...text("reported")} onChange={e => edit("reported", e.target.value)} onKeyDown={enter} />{origin && <span className="mt-1 block text-xs text-muted-foreground">{origin}</span>}</div>
+      <div className="shrink-0 text-right"><Input ref={reportedInput} aria-label={`Reported: ${item.title}`} className="h-8 w-20 bg-background text-right tabular-nums" placeholder="—" {...text("reported")} onChange={e => edit("reported", e.target.value)} onKeyDown={enter} />{origin && <span className="mt-1 block text-xs text-muted-foreground">{origin}</span>}</div>
       <Button size="sm" variant="ghost" className="w-8 px-0" aria-label="Details" aria-description={item.title} aria-expanded={details} onClick={() => setDetails(!details)}><Icon name={details ? "ChevronDown" : "ChevronRight"} aria-hidden="true" /></Button>
     </div>
     {(dirty || busy || saved || item.removed) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">{(dirty || busy || saved) && <span role="status" className="text-xs text-muted-foreground">{busy ? "Saving…" : error ? "Not saved" : dirty ? "Waiting to save…" : "Saved"}</span>}{dirty && error && <><Button size="sm" variant="ghost" disabled={busy} onClick={discard}>Discard edit</Button><Button size="sm" disabled={busy} onClick={() => void save()}>Retry save</Button></>}{item.removed && <Button size="sm" variant="outline" disabled={busy && !flight.current} onClick={() => void save({ removed: false })}>Restore to day</Button>}</div>}
@@ -257,7 +255,7 @@ function DayRow({ item, refresh, register, openTask, openDay, openChat, hasActiv
       <label className="block text-xs text-muted-foreground">{item.calendar ? "Meeting note" : "What to do on this day"}<textarea className="mt-1 min-h-16 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" {...text("step")} onChange={e => edit("step", e.target.value)} /></label>
       {item.kind === "task" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-current" aria-label={`Step completed: ${item.title}`} checked={item.state === "done"} disabled={busy && !flight.current || inactive || item.state === "carried"} onChange={e => void save({ state: e.target.checked ? "done" : "open" })} />Done for this day</label>}
       <div className="flex flex-wrap items-center gap-2">
-        {item.taskId && (hasActiveChat || isLiveTask(item.taskStatus)) && <Button data-c247-ux-action={hasActiveChat ? "chat-open" : "chat-new"} type="button" size="sm" variant="outline" disabled={chatBusy} onClick={() => void openChat(item.taskId!, hasActiveChat)}><Icon name={hasActiveChat ? "MessageSquare" : "Plus"} aria-hidden="true" />{hasActiveChat ? "Open chat" : "New chat"}</Button>}
+        {item.taskId && (hasActiveChat || isLiveTask(item.taskStatus)) && <Button type="button" size="sm" variant="outline" disabled={chatBusy} onClick={() => void openChat(item.taskId!, hasActiveChat)}><Icon name={hasActiveChat ? "MessageSquare" : "Plus"} aria-hidden="true" />{hasActiveChat ? "Open chat" : "New chat"}</Button>}
         {item.calendar && <><Button size="sm" variant="outline" disabled={busy && !flight.current} onClick={() => void save({ reportedMinutes: 0 })}>Did not attend</Button>{item.plannedMode === "manual" && <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "planned" })}>Planned from calendar</Button>}{item.reportedMode === "manual" && <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "reported" })}>Automatic reported time</Button>}</>}
         {item.taskId && item.reportedMode !== "estimate" && (item.reportedLocked || item.reportedMinutes !== null) && (item.actualMinutes ?? 0) > 0 && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => void save({ restoreAuto: "reported" })}>Request AI estimate</Button>}
         {!item.removed && <Button size="sm" variant="ghost" disabled={busy && !flight.current} onClick={() => void save({ removed: true })}>Remove from day</Button>}
@@ -303,7 +301,7 @@ export function weekRows(rows: TimeReport["rows"]): TimeReport["rows"] {
 }
 
 function AddTask({ taken, busy, add }: { taken: Set<string>; busy: boolean; add: (taskId: string) => void }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [query, setQuery] = useState(""), [tasks, setTasks] = useState<TaskCard[] | null>(null), [error, setError] = useState<string | null>(null);
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean), searching = words.length > 0;
   useEffect(() => {
@@ -323,7 +321,7 @@ function AddTask({ taken, busy, add }: { taken: Set<string>; busy: boolean; add:
 
 export function DayPage({ date, week = false, threadId, focusTaskId }: { date: string; week?: boolean; threadId?: string; focusTaskId?: string }) {
   const timeZone = usePlanningTimeZone();
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const load = useCallback(async () => {
     const [day, list, report] = await Promise.all([rpc.call("day", { date }), rpc.call("list", { history: false }), rpc.call("timeReport", { date, period: "week" })]);
     return { day, tasks: list.tasks, report };
@@ -351,16 +349,15 @@ export function DayPage({ date, week = false, threadId, focusTaskId }: { date: s
   const move = (next: string) => void (week ? go(`report/week/${next}`) : openDay(next));
   async function openChat(id: string, existing: boolean) {
     if (chatFlight.current) return;
-    const finish = beginUxAction(existing ? "chat-open" : "chat-new");
     chatFlight.current = true; setOpeningChat(true); setMutationError(null);
     try {
-      if (!await flushAll() || !mounted.current) { finish("error"); return; }
+      if (!await flushAll() || !mounted.current) return;
       const requestId = chatRequests.current.get(id) ?? crypto.randomUUID(); chatRequests.current.set(id, requestId);
       const session = await rpc.call("openChat", { taskId: id, requestId });
       if (!session.workerThreadId) throw new Error(session.error || "The chat is still starting. Try again.");
-      if (!await flushAll() || !mounted.current) { finish("error"); return; }
-      navigate.toThread(session.workerThreadId); finish("ok");
-    } catch (cause) { finish("error"); if (mounted.current) setMutationError(cause instanceof Error ? cause.message : "Could not open the work chat. Try again."); }
+      if (!await flushAll() || !mounted.current) return;
+      navigate.toThread(session.workerThreadId);
+    } catch (cause) { if (mounted.current) setMutationError(cause instanceof Error ? cause.message : "Could not open the work chat. Try again."); }
     finally { chatFlight.current = false; if (mounted.current) setOpeningChat(false); }
   }
   async function action(work: () => Promise<unknown>) {
@@ -412,7 +409,7 @@ export function DayPage({ date, week = false, threadId, focusTaskId }: { date: s
 }
 
 function DayParameters({ config, register, refresh, planned }: { config: DayView["config"]; register: (id: string, flush: Flush | null) => void; refresh: () => Promise<void>; planned: number }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [draft, setDraft] = useState({ capacity: inputTime(config.capacityMinutes), note: config.note });
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [saved, setSaved] = useState(false), [error, setError] = useState<string | null>(null);
   const pending = useRef({ draft, dirty: false, revision: config.revision });
@@ -466,7 +463,7 @@ function DayParameters({ config, register, refresh, planned }: { config: DayView
 
 export function TaskTimeSummary({ taskId, threadId, initialDate }: { taskId: string; threadId?: string; initialDate?: string }) {
   const timeZone = usePlanningTimeZone();
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const read = useCallback(() => rpc.call("taskTime", { taskId }), [rpc, taskId]);
   const { data, error } = useDaySnapshot(read);
   const [date, setDate] = useState(initialDate && dayDateSchema.safeParse(initialDate).success ? initialDate : localDay(new Date(), timeZone)), [busy, setBusy] = useState(false), [mutationError, setMutationError] = useState<string | null>(null);

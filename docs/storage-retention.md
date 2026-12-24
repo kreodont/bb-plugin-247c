@@ -84,6 +84,3 @@ Schedule the tool as a daily BB script automation after the regular backup.
 The launcher should resolve the tool from the currently installed 247C root,
 so plugin and BB updates do not pin it to an obsolete cache directory. Keep
 automatic thread archive/deletion disabled; this maintenance does not need it.
-
-UX recording already retains raw events for seven days with a 16 MiB cap and
-aggregate summaries for 90 days. Its recording state is not changed by cleanup.

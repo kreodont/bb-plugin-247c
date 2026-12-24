@@ -11,7 +11,6 @@ import { ReviewFailureBadge, ReviewFailureNotification } from "./review-failures
 import { ReportedEditor } from "./reported-editor.js";
 import { SourcesPage } from "./sources-ui.js";
 import { SystemPage } from "./system-ui.js";
-import { UxScope, UxRecorder, UxPageView, useUxRpc } from "./ux-app.js";
 import { UpdaterHealthBadge, UpdaterHealthNotification, updateStatus, useUpdaterHealth } from "./updater-health-ui.js";
 import { PlanningTimeZone, usePlanningTimeZone } from "./day-zone.js";
 import { ProposalCard } from "./proposal-ui.js";
@@ -28,10 +27,10 @@ import { NavigationFrame } from "./navigation.js";
 import { deskRoute, taskDayPath, taskProposalPath, taskReviewPath, withThread } from "./desk-routes.js";
 import { BackLink, date, ErrorNotice, priorityFor, useSnapshot } from "./desk-ui.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { definePluginApp, useSettings, useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, useSettings, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import type { PluginNavPanelProps, PluginThreadHeaderActionProps } from "@get-bb/plugin-sdk/app";
+import type { rpcContract } from "./contracts.js";
 import { toast } from "sonner";
-import type { UxPage } from "./ux-contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
 import { Icon } from "./components/ui/icon.js";
@@ -40,7 +39,7 @@ import { DayPage } from "./day-app.js";
 import { dayDateSchema, formatMinutes, localDay, DAY_TIME_ZONE } from "./day-contracts.js";
 
 function ThreadSessionControl({ threadId, isCompactViewport, action }: PluginThreadHeaderActionProps & { action: "task" | "finish" }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const load = useCallback(() => rpc.call("threadSession", { threadId }), [rpc, threadId]);
   const { data, error, refresh } = useSnapshot(load);
@@ -74,12 +73,12 @@ function ThreadSessionControl({ threadId, isCompactViewport, action }: PluginThr
     } catch (cause) { if (mounted.current) toast.error("Could not open the review", { description: cause instanceof Error ? cause.message : String(cause) }); }
     finally { await refresh(); finishing.current = false; setBusy(false); }
   }
-  return <UxScope page="thread" view={threadId}><span title={label} className="inline-flex"><Button data-c247-ux-action={action === "task" ? "thread-task" : reviewing ? "thread-review" : "thread-finish"} type="button" size="sm" variant="outline"
+  return <span title={label} className="inline-flex"><Button type="button" size="sm" variant="outline"
     className={threadActionClass(action === "task" ? "task" : failedReview ? "error" : reviewing ? "proposal" : "finish", isCompactViewport)}
     aria-label={label} aria-description={action === "task" ? "Open the linked 247C task dossier" : failedReview ? "Open the failed conversation review" : reviewing ? "Open the chat reviewing this conversation" : "Stop the current response and review the conversation"}
     disabled={action === "finish" && (busy || (reviewing && !reviewThreadId))} onClick={() => { if (action === "task") navigate.toPluginPanel("desk", { subPath: withThread(session.taskId, threadId) }); else if (failedReview) navigate.toPluginPanel("desk", { subPath: taskReviewPath(session.taskId, session.id, threadId) }); else if (reviewing) void openReview(); else if (error) void refresh(); else void finish(); }}>
     <Icon name={action === "task" ? "Target" : failedReview ? "AlertCircle" : reviewing ? reviewThreadId ? "MessageSquare" : "Loading" : "Check"} aria-hidden="true" />{!isCompactViewport && label}
-  </Button></span></UxScope>;
+  </Button></span>;
 }
 
 function ThreadSessionAction(props: PluginThreadHeaderActionProps) {
@@ -95,23 +94,23 @@ function TaskSwitcherOverlay() {
 }
 
 function ThreadProposal({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [target, setTarget] = useState<{ taskId: string; sessionId: string } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const load = useCallback(() => rpc.call("threadSession", { threadId }), [rpc, threadId]);
   const { data } = useSnapshot(load);
   const session = data?.session;
-  return <><UxScope page="thread" view={threadId}>{session?.proposalId && <span title="Review changes in this chat" className="inline-flex"><Button ref={trigger} type="button" size="sm" variant="outline"
-    data-c247-ux-action="thread-proposal" aria-label="Proposal" aria-description="Open this session's proposal"
+  return <>{session?.proposalId && <span title="Review changes in this chat" className="inline-flex"><Button ref={trigger} type="button" size="sm" variant="outline"
+    aria-label="Proposal" aria-description="Open this session's proposal"
     className={threadActionClass("proposal", isCompactViewport)}
     onClick={() => setTarget({ taskId: session.taskId, sessionId: session.id })}>
     <Icon name="ListTodo" aria-hidden="true" />{!isCompactViewport && "Proposal"}
-  </Button></span>}</UxScope>{target && <ThreadProposalDialog {...target} threadId={threadId}
+  </Button></span>}{target && <ThreadProposalDialog {...target} threadId={threadId}
     close={() => setTarget(null)} restoreFocus={() => trigger.current?.focus()} />}</>;
 }
 
 function ThreadProposalDialog({ taskId, sessionId, threadId, close, restoreFocus }: { taskId: string; sessionId: string; threadId: string; close: () => void; restoreFocus: () => void }) {
-  const rpc = useUxRpc(), navigate = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate();
   const load = useCallback(() => rpc.call("detail", { id: taskId, sessionId }), [rpc, taskId, sessionId]);
   const { data: dossier, error, refresh } = useSnapshot(load);
   const [busy, setBusy] = useState(false), [mutationError, setMutationError] = useState<string | null>(null);
@@ -137,13 +136,13 @@ function ThreadProposalDialog({ taskId, sessionId, threadId, close, restoreFocus
         <DialogTitle className="text-base">Review changes</DialogTitle>
         <DialogDescription className="mt-1 break-words text-sm">{dossier?.task.title ?? "Review the proposed changes from this conversation."}</DialogDescription>
       </div>
-      <UxScope page="proposals" view={sessionId} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         <ErrorNotice error={mutationError ?? error} retry={busy ? undefined : () => void refresh()} />
         {!dossier && !error && <p role="status" className="text-sm text-muted-foreground">Loading proposal…</p>}
         {dossier && (discussion ? <><Button variant="ghost" size="sm" onClick={() => setDiscussion(false)}><Icon name="ChevronLeft" />Back to proposal</Button>
           <SessionDetails dossier={dossier} initialSessionId={sessionId} discussionId={sessionId} refresh={refresh} showProposals={() => setDiscussion(false)} />
         </> : <SessionProposal dossier={dossier} sessionId={sessionId} busy={busy} action={action} discuss={() => setDiscussion(true)} onLeave={close} />)}
-      </UxScope>
+      </div>
       <div className="flex shrink-0 flex-wrap justify-between gap-2 border-t border-border px-5 py-3">
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => { close(); navigate.toPluginPanel("desk", { subPath: taskProposalPath(taskId, sessionId, threadId) }); }}>Open full page<Icon name="ExternalLink" /></Button>
         <Button variant="outline" size="sm" disabled={busy} onClick={close}>{busy ? "Saving…" : "Back to chat"}</Button>
@@ -157,17 +156,17 @@ function ThreadProposalAction(props: PluginThreadHeaderActionProps) {
 }
 
 function ThreadSource({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const { values } = useSettings();
   const load = useCallback(() => rpc.call("threadSource", { threadId }), [rpc, threadId]);
   const { data, error } = useSnapshot(load);
   const source = data?.source;
   if (error || !source || !sourceUrl(source.url)) return null;
-  return <UxScope page="thread" view={threadId}><Button asChild size="sm" variant="outline" className={threadActionClass("neutral", isCompactViewport)}>
-    <a data-c247-ux-action="thread-source" href={sourceHref(source.url, values?.slackLinksInBrowser === true)} target="_blank" rel="noopener noreferrer" title={`Primary source · ${source.label}\n${source.url}`} aria-label={`Open primary source: ${source.label}`}>
+  return <Button asChild size="sm" variant="outline" className={threadActionClass("neutral", isCompactViewport)}>
+    <a href={sourceHref(source.url, values?.slackLinksInBrowser === true)} target="_blank" rel="noopener noreferrer" title={`Primary source · ${source.label}\n${source.url}`} aria-label={`Open primary source: ${source.label}`}>
       <Icon name="ExternalLink" aria-hidden="true" />{!isCompactViewport && "Source"}
     </a>
-  </Button></UxScope>;
+  </Button>;
 }
 
 function ThreadSourceAction(props: PluginThreadHeaderActionProps) {
@@ -175,7 +174,7 @@ function ThreadSourceAction(props: PluginThreadHeaderActionProps) {
 }
 
 function ThreadReportedTime({ threadId, isCompactViewport }: PluginThreadHeaderActionProps) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const load = useCallback(() => rpc.call("threadSession", { threadId }), [rpc, threadId]);
   const { data, error, refresh } = useSnapshot(load);
@@ -214,23 +213,21 @@ function ThreadReportedTime({ threadId, isCompactViewport }: PluginThreadHeaderA
   const value = error ? "unavailable" : formatMinutes(minutes);
   const label = `Reported today: ${value}${!error && estimated ? " (estimate)" : ""}`;
   const title = error ? `Could not refresh reported time: ${error}` : `${label} · ${date} · ${timeZone}${minutes === null ? " · No reported time entered" : ""}`;
-  return <UxScope page="thread" view={threadId}><span title={title} className={cn("inline-flex items-center rounded-md border", threadActionTone("time"))}>
-    <Button data-c247-ux-action="reported-open" type="button" size="sm" variant="ghost" className={cn(threadActionClass("time"), "h-8 rounded-r-none bg-transparent font-medium")} aria-label={`${label}. Edit reported time`} onClick={() => setEditing(true)}>
+  return <><span title={title} className={cn("inline-flex items-center rounded-md border", threadActionTone("time"))}>
+    <Button type="button" size="sm" variant="ghost" className={cn(threadActionClass("time"), "h-8 rounded-r-none bg-transparent font-medium")} aria-label={`${label}. Edit reported time`} onClick={() => setEditing(true)}>
       <Icon name="Clock" aria-hidden="true" />{!isCompactViewport && <span>Reported today:</span>}
       <output aria-label={label} className="font-semibold tabular-nums">{value}</output>{!error && estimated && <span>estimate</span>}
     </Button>
-    <Button data-c247-ux-action="reported-day" type="button" size="sm" variant="ghost" className={cn(threadActionClass("time"), "h-8 rounded-l-none border-l bg-transparent px-1.5")} disabled={busy} aria-busy={busy} aria-label={`${label}. Open Time`} aria-description="Open today's task row and edit Reported time; add the task if missing" onClick={() => void openDay()}><Icon name="ChevronRight" aria-hidden="true" /></Button>
-  </span>{editing && <ReportedEditor taskId={data.session.taskId} threadId={threadId} close={() => setEditing(false)} saved={refresh} />}</UxScope>;
+    <Button type="button" size="sm" variant="ghost" className={cn(threadActionClass("time"), "h-8 rounded-l-none border-l bg-transparent px-1.5")} disabled={busy} aria-busy={busy} aria-label={`${label}. Open Time`} aria-description="Open today's task row and edit Reported time; add the task if missing" onClick={() => void openDay()}><Icon name="ChevronRight" aria-hidden="true" /></Button>
+  </span>{editing && <ReportedEditor taskId={data.session.taskId} threadId={threadId} close={() => setEditing(false)} saved={refresh} />}</>;
 }
 
 function ThreadReportedAction(props: PluginThreadHeaderActionProps) {
   return <ThreadReportedTime key={props.threadId} {...props} />;
 }
 
-const uxPages: Record<string, UxPage> = { "": "tasks", tasks: "tasks", proposals: "tasks", reviews: "tasks", search: "search", day: "day", report: "report", updates: "updates", knowledge: "knowledge", ux: "ux", system: "system", automatic: "system", backlog: "system" };
-
 function DeskPage({ subPath }: PluginNavPanelProps) {
-  const rpc = useUxRpc(), navigate = useBbNavigate(), { path, threadId } = deskRoute(subPath);
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate(), { path, threadId } = deskRoute(subPath);
   const load = useCallback(async () => {
     // The day total is a detail of the header. Its failure must not block a page.
     const [settings, day] = await Promise.all([rpc.call("threadProject", {}), rpc.call("day", {}).catch(() => null)]);
@@ -241,13 +238,13 @@ function DeskPage({ subPath }: PluginNavPanelProps) {
   if (!data && error) return <ErrorNotice error={error} retry={() => void refresh()} />;
   if (!data) return <p role="status" className="p-6 text-sm text-muted-foreground">Opening 247C…</p>;
   const timeZone = data.settings.timeZone ?? DAY_TIME_ZONE, go = (next: string) => navigate.toPluginPanel("desk", { subPath: withThread(next, threadId) });
-  return <UxScope page={uxPages[path.split("/")[0]] ?? "task"} view={subPath} className="h-full min-h-0"><PlanningTimeZone.Provider value={timeZone}>
+  return <div className="h-full min-h-0"><PlanningTimeZone.Provider value={timeZone}>
     <ErrorNotice error={error} retry={() => void refresh()} />
     <NavigationFrame subPath={subPath} today={localDay(new Date(), timeZone)} reported={data.day ? formatMinutes(data.day.totals.reportedMinutes) : undefined} updates={updateStatus(health)} createTask={() => setCreating(true)} goTo={go} returnToThread={threadId ? () => navigate.toThread(threadId) : undefined}>
       <PageContent path={path} threadId={threadId} createTask={() => setCreating(true)} />
     </NavigationFrame>
     {creating && <CreateTaskDialog close={() => setCreating(false)} done={id => { setCreating(false); go(id); }} />}
-  </PlanningTimeZone.Provider></UxScope>;
+  </PlanningTimeZone.Provider></div>;
 }
 
 function PageContent({ path, threadId, createTask }: { path: string; threadId?: string; createTask: () => void }) {
@@ -259,7 +256,6 @@ function PageContent({ path, threadId, createTask }: { path: string; threadId?: 
   if (path === "updates") return <SourcesPage />;
   if (path === "automatic") return <AutomaticWorkPage />;
   if (path === "backlog") return <BacklogPage renderProposal={(dossier, proposal, busy, action) => <ProposalCard dossier={dossier} proposal={proposal} busy={busy} action={action} />} />;
-  if (path === "ux") return <UxPageView back={<BackLink onClick={() => navigate.toPluginPanel("desk", { subPath: "system" })}>System</BackLink>} />;
   if (parts[0] === "knowledge") return <KnowledgePage key={path} entryId={parts[1] && decodeURIComponent(parts[1])} />;
   if (parts[0] === "day" || parts[0] === "report") {
     const report = parts[0] === "report", date = (report ? parts[2] : parts[1]) || localDay(new Date(), timeZone);
@@ -275,14 +271,14 @@ function PageContent({ path, threadId, createTask }: { path: string; threadId?: 
 }
 
 function SidebarPluginLinksOverlay() {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const load = useCallback(() => rpc.call("threadProject", {}), [rpc]);
   const { data } = useSnapshot(load);
   return <SidebarPluginLinks enabled={data?.sidebarPluginLinks === true} accessory={<SidebarCount />} />;
 }
 
 function SidebarReported() {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const load = useCallback(() => rpc.call("day", {}), [rpc]);
   const { data, error } = useSnapshot(load);
   if (!data && !error) return null;
@@ -294,7 +290,7 @@ function SidebarReported() {
 }
 
 function SidebarCount() {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const load = useCallback(() => rpc.call("list", { history: false }), [rpc]);
   const { data } = useSnapshot(load);
@@ -319,8 +315,6 @@ export default definePluginApp((app) => {
   app.experimental_icons.register({ name: REVIEW_READY_ICON, component: ReviewReadyIcon });
   app.contentScripts.register({ id: "review-activity", mount: reviewActivity.mount });
   app.slots.experimental_appOverlay({ id: "review-activity", component: reviewActivity.Overlay });
-  app.slots.experimental_appOverlay({ id: "ux-recording", component: UxRecorder });
-  app.slots.settingsSection({ id: "ux-recording", title: "UX recording", component: () => <UxPageView /> });
   app.slots.experimental_appOverlay({ id: "review-failure-notification", component: ReviewFailureNotification });
   app.slots.experimental_appOverlay({ id: "updater-health-notification", component: UpdaterHealthNotification });
   app.contentScripts.register({ id: "sidebar-proposals-shortcut", mount: mountSidebarShortcut });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useBbNavigate } from "@get-bb/plugin-sdk/app";
-import type { Dossier, ReviewDossier, SyncCandidate, TaskCard } from "./contracts.js";
+import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import type { Dossier, ReviewDossier, SyncCandidate, TaskCard, rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Icon } from "./components/ui/icon.js";
 import { cn } from "./lib/utils.js";
@@ -9,7 +9,6 @@ import { proposalParts, sourceParts } from "./proposal-parts.js";
 import { PartReviewNote, partOutcome, usePartSelection } from "./review-parts-ui.js";
 import { reviewTime, ReviewTimeSection } from "./review-time-ui.js";
 import { statusNeedsStoppedSession, taskStatusNames } from "./task-status.js";
-import { useUxRpc } from "./ux-app.js";
 
 export const factNames: Record<Dossier["facts"][number]["kind"], string> = { description: "Context", progress: "Progress", user_instruction: "Instruction", explicit_next_step: "Next step", decision: "Decision", open_question: "Question", artifact: "Artifact", constraint: "Constraint", blocker: "Blocker" };
 export const fieldNames = { customer: "Customer", title: "Title", urgent: "Urgency", important: "Importance", status: "Task status", summary: "Summary", nextStep: "Next step", openQuestions: "Open questions", blockers: "Blockers", artifacts: "Artifacts" };
@@ -26,7 +25,7 @@ export function ChatUpdateStatus({ delivery }: { delivery?: Pick<NonNullable<Syn
 }
 
 export function SyncCandidateCard({ candidate, currentTask, action, busy, partSelection, onPartSelection, initialPriority, priorityInHeader = false }: { initialPriority?: InitialPriority; priorityInHeader?: boolean; partSelection?: string[]; onPartSelection?: (parts: string[] | undefined) => void; candidate: SyncCandidate; currentTask?: Pick<TaskCard, "revision" | "status" | "activeSession">; action: (fn: () => Promise<unknown>) => Promise<boolean>; busy: boolean }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const [localPriority, setLocalPriority] = useState<InitialPriority>();
   const priority = priorityInHeader ? initialPriority : localPriority;
@@ -56,7 +55,7 @@ export function SyncCandidateCard({ candidate, currentTask, action, busy, partSe
     {candidate.chatDelivery && <div className="space-y-2 p-4"><ChatUpdateStatus delivery={candidate.chatDelivery} />{candidate.chatDelivery.threadId && <Button size="sm" variant="outline" onClick={() => navigate.toThread(candidate.chatDelivery!.threadId!)}>Open update chat</Button>}</div>}
     <div className="divide-y divide-border border-y border-border">{Object.entries(candidate.changes).map(([field, change]) => <div key={field} className="p-4"><div className="mb-2 text-xs font-medium">{pending ? selection.checkbox(`field:${field}`, fieldNames[field as keyof typeof fieldNames]) : fieldNames[field as keyof typeof fieldNames] + partOutcome(candidate.partReview, `field:${field}`)}</div><div className={cn("grid gap-3 text-sm leading-relaxed", candidate.before && "md:grid-cols-2")}>{candidate.before && <div className="rounded-lg bg-muted/40 p-3"><p className="mb-1 text-xs text-muted-foreground">Before</p>{value(field, candidate.before[field as keyof typeof candidate.before])}</div>}<div className="rounded-lg bg-primary/5 p-3"><p className="mb-1 text-xs text-muted-foreground">After</p>{value(field, change?.value)}</div></div></div>)}</div>
     <details className="p-4"><summary className="cursor-pointer text-sm">Facts and quotes · {quotes.length}</summary><ul className="mt-3 space-y-2 text-sm">{candidate.facts.map((fact, i) => (!candidate.recordFactIndexes || candidate.recordFactIndexes.includes(i)) && <li key={i} className="whitespace-pre-wrap">{pending ? selection.checkbox(`fact:${i}`, `Record ${i + 1}: ${fact.text}`) : fact.text + partOutcome(candidate.partReview, `fact:${i}`)}</li>)}</ul><div className="mt-4 space-y-4">{quotes.map((quote, index) => <div key={index} className="border-l-2 border-border pl-3"><a href={quote.url} target="_blank" rel="noopener noreferrer" className="text-xs underline underline-offset-4">{sourceNames[quote.source]} · {date(quote.occurredAt)}</a><blockquote className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{quote.quote}</blockquote></div>)}</div></details>
-    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border p-4">{(candidate.taskId ?? candidate.resultTaskId) && <Button size="sm" variant="ghost" onClick={() => navigate.toPluginPanel("desk", { subPath: candidate.taskId ?? candidate.resultTaskId! })}>Open task</Button>}{pending && <>{stale && <div className="w-full"><ProposalRecovery source proposalId={candidate.id} revision={currentTask?.revision ?? candidate.baseRevision ?? 0} parts={selection.picked} all={selection.all} busy={busy} action={action} /></div>}{active && <p className="w-full text-sm text-muted-foreground">Finish the work session before changing the status.</p>}<Button data-c247-ux-action="proposal-reject" variant="ghost" size="sm" disabled={busy || !selection.picked.length} onClick={() => void decide("reject")}>{selection.all ? "Reject update" : `Reject selected parts · ${selection.picked.length}`}</Button><Button data-c247-ux-action="proposal-accept" size="sm" disabled={busy || stale || active || !selection.picked.length} onClick={() => void decide("accept")}>{!candidate.taskId ? selection.all ? "Create task from proposal" : "Create task with selected parts" : selection.all ? "Accept update" : `Accept selected parts · ${selection.picked.length}`}</Button></>}</div>
+    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border p-4">{(candidate.taskId ?? candidate.resultTaskId) && <Button size="sm" variant="ghost" onClick={() => navigate.toPluginPanel("desk", { subPath: candidate.taskId ?? candidate.resultTaskId! })}>Open task</Button>}{pending && <>{stale && <div className="w-full"><ProposalRecovery source proposalId={candidate.id} revision={currentTask?.revision ?? candidate.baseRevision ?? 0} parts={selection.picked} all={selection.all} busy={busy} action={action} /></div>}{active && <p className="w-full text-sm text-muted-foreground">Finish the work session before changing the status.</p>}<Button variant="ghost" size="sm" disabled={busy || !selection.picked.length} onClick={() => void decide("reject")}>{selection.all ? "Reject update" : `Reject selected parts · ${selection.picked.length}`}</Button><Button size="sm" disabled={busy || stale || active || !selection.picked.length} onClick={() => void decide("accept")}>{!candidate.taskId ? selection.all ? "Create task from proposal" : "Create task with selected parts" : selection.all ? "Accept update" : `Accept selected parts · ${selection.picked.length}`}</Button></>}</div>
   </article>;
 }
 
@@ -69,7 +68,7 @@ export function DisplayValue({ value }: { value: unknown }) {
 export function ProposalCard({ proposal, dossier, action, busy, discuss, partSelection, onPartSelection, minutesDraft, onMinutesChange, inChat }: {
   minutesDraft?: string; onMinutesChange?: (text: string) => void;
   partSelection?: string[]; onPartSelection?: (parts: string[] | undefined) => void; discuss?: (sessionId: string) => void; inChat?: { leave: () => void }; proposal: Dossier["proposals"][number]; dossier: ReviewDossier; action: (fn: () => Promise<unknown>) => Promise<boolean>; busy: boolean }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const update = dossier.sessionUpdates.find((u) => u.proposalId === proposal.id);
   const pending = proposal.status === "pending" || proposal.status === "approved";
@@ -115,13 +114,13 @@ export function ProposalCard({ proposal, dossier, action, busy, discuss, partSel
       {pending && <p className="text-xs text-muted-foreground">{completing ? "Accepting the selected parts also marks the task as done." : "Accepting saves only the selected fields, records, knowledge and reported time."}</p>}
     </div>}
     <details className="border-t border-border px-4 py-3"><summary className="cursor-pointer text-xs text-muted-foreground">Supporting evidence · {used.size}</summary><ul className="mt-3 space-y-2">{allEvidence.filter((e) => used.has(e.ref)).map((e) => <li key={e.ref} className="whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 text-sm leading-relaxed">{e.text}</li>)}</ul><p className="mt-3 break-words text-xs text-muted-foreground">{proposal.model}</p></details>
-    {pending && <div className="border-t border-border p-4">{discussing && <p className="mb-3 text-sm text-muted-foreground">A discussion of this review is open. Finish it to receive a revised proposal.</p>}{stale && <ProposalRecovery proposalId={proposal.id} revision={dossier.task.revision} parts={selection.picked} all={selection.all} busy={busy} action={action} />}<div className="flex flex-wrap justify-end gap-2"><Button data-c247-ux-action="proposal-reject" variant="ghost" disabled={busy || !selection.picked.length || (stale && !selection.all)} onClick={() => void decide("reject")}>{selection.all ? "Reject" : `Reject selected parts · ${selection.picked.length}`}</Button><Button data-c247-ux-action="proposal-accept" disabled={busy || stale || discussing || changingStatusDuringWork || Boolean(time?.error) || !selection.picked.length} onClick={() => void decide("accept")}><Icon name="Check" />{!selection.all ? `Accept selected parts · ${selection.picked.length}` : completing ? "Accept and complete task" : proposal.changes.status?.value === "archived" ? "Accept and archive task" : "Accept changes"}</Button></div></div>}
+    {pending && <div className="border-t border-border p-4">{discussing && <p className="mb-3 text-sm text-muted-foreground">A discussion of this review is open. Finish it to receive a revised proposal.</p>}{stale && <ProposalRecovery proposalId={proposal.id} revision={dossier.task.revision} parts={selection.picked} all={selection.all} busy={busy} action={action} />}<div className="flex flex-wrap justify-end gap-2"><Button variant="ghost" disabled={busy || !selection.picked.length || (stale && !selection.all)} onClick={() => void decide("reject")}>{selection.all ? "Reject" : `Reject selected parts · ${selection.picked.length}`}</Button><Button disabled={busy || stale || discussing || changingStatusDuringWork || Boolean(time?.error) || !selection.picked.length} onClick={() => void decide("accept")}><Icon name="Check" />{!selection.all ? `Accept selected parts · ${selection.picked.length}` : completing ? "Accept and complete task" : proposal.changes.status?.value === "archived" ? "Accept and archive task" : "Accept changes"}</Button></div></div>}
     {proposal.receipt && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3"><span className="text-xs text-muted-foreground">Accepted {date(proposal.receipt.createdAt)} · revision {proposal.receipt.afterRevision}</span><Button variant="ghost" size="sm" disabled={busy} onClick={() => void action(() => rpc.call("revert", { proposalId: proposal.id }))}>{completing ? "Propose undoing completion and changes" : update ? "Propose undoing dossier fields" : "Propose undo"}</Button>{update && <p className="w-full text-xs text-muted-foreground">Undo preserves historical conversation records, knowledge and accepted reported time. Correct time in the day plan.</p>}</div>}
   </article>;
 }
 
 function ProposalRecovery({ source = false, proposalId, revision, parts, all, busy, action }: { source?: boolean; proposalId: string; revision: number; parts: string[]; all: boolean; busy: boolean; action: (fn: () => Promise<unknown>) => Promise<boolean> }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [preview, setPreview] = useState<import("./contracts.js").ProposalRefreshPreview | null>(null);
   const [error, setError] = useState<string | null>(null), [attempt, setAttempt] = useState(0);
   const [reviewing, setReviewing] = useState(false), [confirmed, setConfirmed] = useState(false);
@@ -176,7 +175,7 @@ export function PriorityButtons({ planning, disabled, change, redFirst = false }
   const selected = priorityOptions.find(option => option.urgent === planning.urgent && option.important === planning.important);
   return <div role="group" aria-label="Priority" aria-busy={disabled} className="flex flex-wrap items-center gap-1.5">
     {(redFirst ? [...priorityOptions].reverse() : priorityOptions).map(option => <span key={option.color} title={option.label}>
-      <Button data-c247-ux-action="priority" type="button" variant="outline" className={cn("h-6 w-8 px-0", option.style, selected === option && "ring-2 ring-foreground ring-offset-1 ring-offset-background")}
+      <Button type="button" variant="outline" className={cn("h-6 w-8 px-0", option.style, selected === option && "ring-2 ring-foreground ring-offset-1 ring-offset-background")}
         aria-label={`${option.color}: ${option.label}`} aria-pressed={selected === option} disabled={disabled}
         onClick={() => { if (selected !== option) change(option.urgent, option.important); }}>
         {selected === option && <Icon name="Check" aria-hidden="true" />}

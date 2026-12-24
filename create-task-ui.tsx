@@ -1,12 +1,13 @@
 import { useRef, useState, type FormEvent } from "react";
+import { useRpc } from "@get-bb/plugin-sdk/app";
+import type { rpcContract } from "./contracts.js";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
 import { Input } from "./components/ui/input.js";
 import { ErrorNotice, textareaClass } from "./desk-ui.js";
-import { useUxRpc } from "./ux-app.js";
 
 export function CreateTaskDialog({ done, close }: { done: (id: string) => void; close: () => void }) {
-  const rpc = useUxRpc();
+  const rpc = useRpc<typeof rpcContract>();
   const [title, setTitle] = useState(""), [description, setDescription] = useState("");
   const [primarySourceUrl, setPrimarySourceUrl] = useState(""), [customer, setCustomer] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);

@@ -46,17 +46,17 @@ export function PinnedFilesButton({ compact = false, threadId = null }: { compac
       const file = await rpc.call("pinnedFileTarget", { id: shortcut.id, threadId: origin });
       if (currentThread.current !== origin) return;
       // A navigation intent only. File Editor owns reading and editing; do not
-      // attach contents to a message or send file paths to UX instrumentation.
+      // attach contents to a message.
       if (navigate.experimental_openFilePreview({ target: { kind: "host", hostId: file.hostId, path: file.path }, location: null })) { setOpen(false); setAdding(false); setPath(""); setName(""); return; }
     } catch { /* Do not surface host error payloads from a private file. */ }
     finally { mutating.current = false; setBusy(false); }
     if (currentThread.current === origin) setError("Could not open the file panel. Use a thread with a workspace on the file's machine, or refresh the shortcut list.");
   }
-  return <span data-c247-ux-private="" className={cn("inline-flex", threadId && "ms-2")} title="Pinned files">
+  return <span className={cn("inline-flex", threadId && "ms-2")} title="Pinned files">
     <Button type="button" size="sm" variant="outline" className={threadId ? threadActionClass("pinned", compact) : cn("h-7 gap-1.5 px-2 text-xs", threadActionTone("pinned"))} aria-label="Pinned files" onClick={() => changeOpen(true)}>
       <Icon name="Pin" aria-hidden="true" />{!compact && "Pinned files"}
     </Button>
-    <Dialog open={open} onOpenChange={changeOpen}><DialogContent data-c247-ux-private="" className="gap-3 p-4 sm:max-w-lg">
+    <Dialog open={open} onOpenChange={changeOpen}><DialogContent className="gap-3 p-4 sm:max-w-lg">
       <DialogTitle className="text-base">Pinned files</DialogTitle>
       <DialogDescription>Local shortcuts shared across your threads. Files open in the side panel.</DialogDescription>
       {!threadId && <p className="text-sm text-muted-foreground">Open a thread to view or edit these files. You can manage shortcuts here.</p>}

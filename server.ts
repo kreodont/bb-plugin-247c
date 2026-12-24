@@ -16,8 +16,8 @@ import { scriptAnalysisResultSchema, scriptAnalysisSelectionInputSchema } from "
 import { reviewFailures } from "./review-failures.js";
 import { reviewActivity } from "./review-activity.js";
 import { migrateTaskStatuses } from "./task-status-migration.js";
+import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { UxRecording } from "./ux-recording.js";
 import { UpdaterHealth } from "./updater-health.js";
 import { evaluateNativeUpdater } from "./native-updater-health.js";
 import { KnowledgeSearch } from "./knowledge-search.js";
@@ -79,7 +79,9 @@ export default async function plugin(bb: BbPluginApi) {
   const settings = defineSettings(bb);
   const db = bb.storage.database();
   const pinnedFiles = new PinnedFilesSettings(db.name);
-  const ux = new UxRecording(join(dirname(db.name), "ux-recording"));
+  // Up to 0.6.2 a usage recorder kept its files here. Nothing reads them now.
+  try { rmSync(join(dirname(db.name), "ux-recording"), { recursive: true, force: true }); }
+  catch (error) { bb.log.warn(`Old usage records could not be deleted: ${String(error)}`); }
   await applyLocalPatch(settings, db.name, message => bb.log.error(message));
   let configuration = await settings.get();
   settings.onChange(next => { configuration = next; });
@@ -169,10 +171,6 @@ export default async function plugin(bb: BbPluginApi) {
     unpinFile: ({ id }) => { const result = pinnedFiles.remove(id); bb.realtime.publish("pinned-files-changed", {}); return result; },
     reviewFailures: () => reviewFailures(repo),
     sourceRetention: ({ days, apply }) => retainSourcePayloads(repo.db, days, apply),
-    uxState: () => ux.state(),
-    uxControl: ({ action }) => { const state = ux.control(action); bb.realtime.publish("ux-changed", {}); return state; },
-    uxRecord: input => ux.record(input),
-    uxReport: () => ux.report(),
     threadProject: async () => ({ ...composerDefaultsSchema.parse(JSON.parse(configuration.composerDefaults)), projectId: configuration.threadProjectId || null, timeZone: configuration.timeZone,
       pendingTotal: repo.pendingTotal(), sidebarPluginLinks: configuration.sidebarPluginLinks, workProvider: configuration.workProvider, workModel: configuration.workModel, syncProvider: configuration.syncProvider, syncModel: configuration.syncModel }),
     day: ({ date }) => ({ ...days.day(date), agentTime: agentTime.state() }),
@@ -562,9 +560,6 @@ export default async function plugin(bb: BbPluginApi) {
         await sleep(60000, signal);
       }
     },
-  });
-  bb.background.service("ux-retention", {
-    async start(signal) { while (!signal.aborted) { ux.sweep(true); await sleep(60000, signal); } },
   });
   bb.background.service("updater-health", {
     async start(signal) {

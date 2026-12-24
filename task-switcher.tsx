@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { useBbContext, useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { useBbContext, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
-import type { TaskCard } from "./contracts.js";
+import type { TaskCard, rpcContract } from "./contracts.js";
 import { switcherTasks } from "./task-switch-order.js";
-import { beginUxAction } from "./ux-client.js";
-import { UxScope, useUxRpc } from "./ux-app.js";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog.js";
 import { Input } from "./components/ui/input.js";
 import { cn } from "./lib/utils.js";
@@ -13,7 +11,7 @@ export const TASK_SWITCHER_EVENT = "c247-task-switcher";
 export const openTaskSwitcher = () => { window.dispatchEvent(new Event(TASK_SWITCHER_EVENT)); };
 
 export function TaskSwitcher({ dotFor, updated }: { dotFor: (task: TaskCard) => string; updated: (value: string) => string }) {
-  const rpc = useUxRpc(), navigate = useBbNavigate(), context = useBbContext();
+  const rpc = useRpc<typeof rpcContract>(), navigate = useBbNavigate(), context = useBbContext();
   const [open, setOpen] = useState(false), [query, setQuery] = useState(""), [index, setIndex] = useState(0);
   const [tasks, setTasks] = useState<TaskCard[] | null>(null), [error, setError] = useState<string | null>(null), [opening, setOpening] = useState<string | null>(null);
   const requests = useRef(new Map<string, string>()), busy = useRef(false);
@@ -32,15 +30,14 @@ export function TaskSwitcher({ dotFor, updated }: { dotFor: (task: TaskCard) => 
 
   async function choose(task: TaskCard) {
     if (busy.current) return;
-    const finish = beginUxAction(task.activeThreadId ? "chat-open" : "chat-new");
-    if (task.activeThreadId) { setOpen(false); if (task.activeThreadId !== current) navigate.toThread(task.activeThreadId); finish("ok"); return; }
+    if (task.activeThreadId) { setOpen(false); if (task.activeThreadId !== current) navigate.toThread(task.activeThreadId); return; }
     busy.current = true; setOpening(task.id);
     const requestId = requests.current.get(task.id) ?? crypto.randomUUID(); requests.current.set(task.id, requestId);
     try {
       const session = await rpc.call("openChat", { taskId: task.id, requestId });
       if (!session.workerThreadId) throw new Error(session.error || "The chat is still starting. Try again.");
-      setOpen(false); navigate.toThread(session.workerThreadId); finish("ok");
-    } catch (cause) { finish("error"); toast.error("Could not open the work chat", { description: cause instanceof Error ? cause.message : String(cause) }); }
+      setOpen(false); navigate.toThread(session.workerThreadId);
+    } catch (cause) { toast.error("Could not open the work chat", { description: cause instanceof Error ? cause.message : String(cause) }); }
     finally { busy.current = false; setOpening(null); }
   }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -54,7 +51,7 @@ export function TaskSwitcher({ dotFor, updated }: { dotFor: (task: TaskCard) => 
   return <Dialog open={open} onOpenChange={setOpen}><DialogContent className="gap-3 p-4 sm:max-w-lg">
     <DialogTitle className="text-base">Switch task</DialogTitle>
     <DialogDescription className="sr-only">Open the work chat of another 247C task.</DialogDescription>
-    <UxScope page="tasks" view="switcher" className="flex min-h-0 flex-col gap-3">
+    <div className="flex min-h-0 flex-col gap-3">
       <Input autoFocus value={query} placeholder="Filter by title or customer" aria-label="Filter tasks" aria-controls="c247-switch-list"
         aria-activedescendant={visible[selected] ? `c247-switch-${visible[selected].id}` : undefined}
         onChange={event => { setQuery(event.target.value); setIndex(0); }} onKeyDown={onKeyDown} />
@@ -67,7 +64,7 @@ export function TaskSwitcher({ dotFor, updated }: { dotFor: (task: TaskCard) => 
           const first = i === 0 || Boolean(visible[i - 1].activeThreadId) !== Boolean(task.activeThreadId);
           return <li key={task.id} role="presentation">
             {first && <p className="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">{task.activeThreadId ? "Open chats" : "Other open tasks"}</p>}
-            <button id={`c247-switch-${task.id}`} role="option" aria-selected={i === selected} type="button" data-c247-ux-action="task-switch"
+            <button id={`c247-switch-${task.id}`} role="option" aria-selected={i === selected} type="button"
               disabled={!!opening} onMouseMove={() => setIndex(i)} onClick={() => void choose(task)}
               className={cn("flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm", i === selected ? "bg-muted" : "hover:bg-muted/60")}>
               <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", dotFor(task))} />
@@ -79,6 +76,6 @@ export function TaskSwitcher({ dotFor, updated }: { dotFor: (task: TaskCard) => 
           </li>;
         })}
       </ul>
-    </UxScope>
+    </div>
   </DialogContent></Dialog>;
 }
