@@ -1,3 +1,11 @@
+# 0.6.4
+
+Gmail can return the same threads with different count estimates. When a short
+search result conflicts with its estimate, 247C now checks the same search
+across two smaller pages. If the estimate changes and both pages together
+confirm exactly the original thread IDs, the check can finish. Unconfirmed
+results keep the previous checkpoint. No database migration is required.
+
 # 0.6.3
 
 The usage recorder is gone. It could keep a local log of clicks and page changes

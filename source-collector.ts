@@ -334,6 +334,40 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
     else error("gmail", `get_thread (${threadId}): oversized thread recovery incomplete (${loaded}/${messages.length} messages read${valid ? "" : "; invalid message metadata"}).`);
     progress("gmail", "Reading full threads and linked issues");
   }
+  function rememberGmailThread(id: string) {
+    pending.gmail.add(id);
+    searchedGmail.add(id);
+  }
+  // Gmail can change its estimate with page size even for identical results.
+  // Force one real cursor and a short final page. Both reads use the normal
+  // quota and receipt path, and neither can trigger another verification.
+  async function confirmGmailSearch(args: Json, original: ReadonlySet<string>, estimate: number): Promise<boolean> {
+    if (original.size < 3) return false;
+    const pageSize = Math.floor(original.size / 2) + 1;
+    const seen = new Set<string>();
+    async function read(pageToken?: string) {
+      const data = await call("gmail", "search_threads", { ...args, pageSize, ...(pageToken ? { pageToken } : {}) });
+      if (!data || !Array.isArray(data.threads)) return null;
+      for (const thread of data.threads) {
+        const id = thread?.id;
+        if (typeof id !== "string" || !id.trim()) return null;
+        if (!original.has(id) && !seen.has(id)) {
+          rememberGmailThread(id);
+          scanned.gmail++;
+        }
+        seen.add(id);
+      }
+      return data;
+    }
+    const first = await read();
+    if (!first || first.threads.length !== pageSize || first.isLast === true || first.has_more === false
+      || typeof first.nextPageToken !== "string" || !first.nextPageToken.trim()) return false;
+    const last = await read(first.nextPageToken);
+    if (!last || last.threads.length !== original.size - pageSize || last.nextPageToken
+      || last.isLast === false || last.has_more === true || !pageState(last, last.threads.length, pageSize).complete) return false;
+    const revised = gmailResultEstimate(last.resultCountEstimate);
+    return revised !== undefined && revised !== estimate && seen.size === original.size && [...seen].every(id => original.has(id));
+  }
   async function pages(source: SyncSource, tool: string, args: Json, take: (data: Json) => number, tokenName: string, limit: number, full = false): Promise<boolean> {
     const tokens = new Set<string>();
     const gmailIds = new Set<string>();
@@ -344,12 +378,12 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
       if (source === "gmail" && tool === "search_threads") {
         for (const thread of Array.isArray(data.threads) ? data.threads : []) if (typeof thread?.id === "string") gmailIds.add(thread.id);
         const estimate = gmailResultEstimate(data.resultCountEstimate);
-        if (!state.token && estimate !== undefined) {
-          if (estimate > gmailIds.size) {
-            error(source, `${tool}: pagination is incomplete; the connector returned ${gmailIds.size} unique threads, estimated at least ${estimate}, and supplied no nextPageToken. The unchecked interval is preserved.`);
-            return false;
-          }
-          // The estimate is a lower bound, not proof that a full page is final.
+        if (!state.token && estimate !== undefined && estimate > gmailIds.size) {
+          const shortSinglePage = page === 0 && state.complete && n < limit && n === gmailIds.size
+            && !data.nextPageToken && data.isLast !== false && data.has_more !== true;
+          if (shortSinglePage && await confirmGmailSearch(args, gmailIds, estimate)) return true;
+          error(source, `${tool}: pagination is incomplete. The connector returned ${gmailIds.size} unique threads, estimated ${estimate}, and supplied no nextPageToken. The unchecked interval is preserved.`);
+          return false;
         }
       }
       if (state.complete) return true;
@@ -362,7 +396,10 @@ export async function collectSources(run: SyncRun, dossiers: TaskDossier[], opti
   async function gmailSearch(query: string) {
     await pages("gmail", "search_threads", { query, pageSize: 50, view: "THREAD_VIEW_MINIMAL" }, data => {
       if (!Array.isArray(data.threads)) { if (Object.keys(data).some(k => k !== "resultCountEstimate")) error("gmail", "Unrecognized Gmail search format."); return 0; }
-      for (const t of data.threads) { if (typeof t.id === "string") { pending.gmail.add(t.id); searchedGmail.add(t.id); } }
+      for (const t of data.threads) {
+        if (typeof t?.id === "string" && t.id.trim()) rememberGmailThread(t.id);
+        else error("gmail", "Unrecognized Gmail thread ID.");
+      }
       scanned.gmail += data.threads.length; return data.threads.length;
     }, "pageToken", 50);
   }

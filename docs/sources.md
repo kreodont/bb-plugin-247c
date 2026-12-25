@@ -163,6 +163,15 @@ metadata reads 20, full message reads 60 and full thread reads 120. These
 reservations use conservative API costs; the connector's actual accounting and
 account-specific quota can differ. Long-thread recovery uses the same gate.
 
+When a single Gmail page returns 3 to 49 distinct threads without a next page
+but the count estimate is higher, 247C repeats the same query with a smaller
+page size. The first page must fill and supply a continuation token. The next
+page must end cleanly, with a different estimate from the original search.
+Together the two pages must contain exactly the original IDs, each once.
+The two extra searches share the usual limits and leave separate receipts.
+Full thread reads remain deduplicated. A full page without a token, a missing
+or repeated continuation, or a mismatch keeps the interval open for retry.
+
 Gmail minute-quota errors, including plain `Quota exceeded ... Units per minute
 per user` responses, pause all remaining Gmail calls for at least 60 seconds.
 The failed request is retried up to three times. If the quota still does not

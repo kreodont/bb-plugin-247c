@@ -46,6 +46,8 @@ it("finds fresh Gmail messages using calendar dates, quotes identifiers and boun
 
 it.each([
   { count: 5, estimate: "72", expected: "partial" },
+  { count: 2, estimate: "72", expected: "partial" },
+  { count: 1, estimate: "72", expected: "partial" },
   { count: 0, estimate: "72", expected: "partial" },
   { count: 50, estimate: "9950", expected: "partial" },
   { count: 50, estimate: "50", expected: "partial" },
@@ -62,7 +64,7 @@ it.each([
   const bundle = await collectSources(run(), [], { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity });
   expect(bundle.reports[0].status).toBe(expected);
   if (estimate && Number(estimate) > count) {
-    expect(bundle.reports[0].detail).toContain(`estimated at least ${estimate}`);
+    expect(bundle.reports[0].detail).toContain(`estimated ${estimate}`);
     expect(bundle.reports[0].detail).toContain("no nextPageToken");
     expect(bundle.reports[0].paginationComplete).toBe(false);
   }
@@ -87,6 +89,58 @@ it("compares the estimate with unique threads across all successfully paged resu
   expect(bundle.reports[0]).toMatchObject({ status: "complete", threadsRead: 51, paginationComplete: true });
 });
 
+it("confirms a short Gmail result through a real cursor when the estimate changes with page size", async () => {
+  const searches: Record<string, unknown>[] = [], reads: unknown[] = [];
+  const connections: SourceConnections = {
+    slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+    gmail: { close: async () => {}, async call(tool, args) {
+      if (tool !== "search_threads") {
+        reads.push(args.threadId);
+        return response({ id: args.threadId, messages: [] });
+      }
+      if (String(args.query).includes("is:unread")) return response({});
+      searches.push(args);
+      if (args.pageSize === 50) return response({ threads: ids(16), resultCountEstimate: "274" });
+      return response(args.pageToken
+        ? { threads: ids(7, 9).reverse(), resultCountEstimate: "612" }
+        : { threads: ids(9), resultCountEstimate: "201", nextPageToken: "verify" });
+    } },
+  };
+  const bundle = await collectSources(run(), [], { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity });
+  expect(searches).toEqual([searches[0], { ...searches[0], pageSize: 9 }, { ...searches[0], pageSize: 9, pageToken: "verify" }]);
+  expect(reads).toHaveLength(16);
+  expect(new Set(reads)).toEqual(new Set(ids(16).map(t => t.id)));
+  expect(bundle.reports[0]).toMatchObject({ status: "complete", scanned: 16, threadsRead: 16, paginationComplete: true });
+  expect(bundle.reports[0].callRefs).toHaveLength(20);
+  expect(validateSyncReports(bundle.reports, bundle.calls, [])[0].status).toBe("complete");
+});
+
+it.each(["no cursor", "repeated cursor", "more", "different ids", "duplicate", "missing", "malformed", "same estimate", "no estimate", "failed", "budget"])(
+  "keeps the Gmail gap if a smaller search cannot confirm the exact set (%s)", async mode => {
+    let queries = 0;
+    const connections: SourceConnections = {
+      slack: { error: "Unavailable" }, jira: { error: "Unavailable" },
+      gmail: { close: async () => {}, async call(tool, args) {
+        if (tool !== "search_threads") return response({ id: args.threadId, messages: [] });
+        if (String(args.query).includes("is:unread")) return response({});
+        queries++;
+        if (args.pageSize === 50) return response({ threads: ids(5), resultCountEstimate: "72" });
+        if (!args.pageToken) return response({ threads: ids(3), nextPageToken: mode === "no cursor" ? undefined : "check" });
+        if (mode === "failed") return { ...response({ error: "Access denied", statusCode: 403 }), isError: true };
+        const threads = mode === "different ids" ? ids(2, 4) : mode === "duplicate" ? ids(2, 2)
+          : mode === "missing" ? ids(1, 3) : mode === "malformed" ? [null, {}] : ids(2, 3);
+        return response({ threads, resultCountEstimate: mode === "same estimate" ? "72" : mode === "no estimate" ? undefined : "100",
+          nextPageToken: mode === "repeated cursor" ? "check" : undefined, has_more: mode === "more" });
+      } },
+    };
+    const bundle = await collectSources(run(), [], { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity,
+      ...(mode === "budget" ? { maxCalls: 3 } : {}) });
+    expect(queries).toBe(mode === "budget" || mode === "no cursor" ? 2 : 3);
+    expect(bundle.reports[0]).toMatchObject({ status: "partial", paginationComplete: false });
+    expect(bundle.reports[0].detail).toContain("pagination is incomplete");
+    if (mode === "different ids") expect(bundle.reports[0].threadsRead).toBe(6);
+  });
+
 it.each([false, true])("recovers a long Gmail interval by day and preserves a partial day's gap: %s", async (incompleteDay) => {
   const dates = ["2026/11/29", "2026/11/30", "2026/12/01"], queries: string[] = [], reads: string[] = [];
   const recovery = run(); recovery.ranges.gmail.since = "2026-11-29T12:00:00Z";
@@ -106,7 +160,8 @@ it.each([false, true])("recovers a long Gmail interval by day and preserves a pa
   };
   const bundle = await collectSources(recovery, [], { connect: async () => connections, gmailQuotaUnitsPerMinute: Infinity });
   expect(queries.filter(query => query.startsWith("after:")).map(query => query.split(" ").slice(0, 2).join(" "))).toEqual([
-    "after:2026/11/29 before:2026/11/30", "after:2026/11/30 before:2026/12/01", "after:2026/12/01 before:2026/12/02",
+    "after:2026/11/29 before:2026/11/30", "after:2026/11/30 before:2026/12/01",
+    ...(incompleteDay ? ["after:2026/11/30 before:2026/12/01"] : []), "after:2026/12/01 before:2026/12/02",
   ]);
   expect(reads).toHaveLength(80);
   expect(new Set(reads).size).toBe(80);
