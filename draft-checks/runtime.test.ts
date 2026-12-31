@@ -104,7 +104,7 @@ it("checks a new reply automatically, keeps both results separate and never star
 it("supplies the selected user skill to workers and continues a pending review across reload without resubmitting", async () => {
   const { f, threadId, cli, status, complete } = await setup({ read: true });
   const role = await f.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ origin: { pluginId: "247c" }, thread: { id: threadId } }));
-  expect(role.tools.some(t => t.name === STYLE_TOOL)).toBe(true);
+  expect(role.tools.map(t => t.name)).toEqual(expect.arrayContaining([STYLE_TOOL, "c247_forward_update"]));
   const guide = await f.harness.behavior.callAgentTool(STYLE_TOOL, {}, { threadId });
   expect(guide).toContain("An approved example.");
   await expect(f.harness.behavior.callAgentTool(STYLE_TOOL, {}, { threadId: "other" })).rejects.toThrow(/work conversations/);
@@ -120,6 +120,7 @@ it("also checks drafts from visible assignment workers with acceptance criteria"
   const { f, threadId, cli, status } = await setup({ assignment: true });
   const role = await f.harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({ origin: { pluginId: "247c" }, thread: { id: threadId } }));
   expect(role.tools.map(t => t.name)).toEqual(expect.arrayContaining([STYLE_TOOL, "c247_submit_result"]));
+  expect(role.tools.map(t => t.name)).not.toContain("c247_forward_update");
   expect((await cli()).exitCode).toBe(0);
   expect(await status()).toMatchObject({ status: "checking", skill: "missing" });
 });

@@ -1,5 +1,14 @@
 # 247C work source updates
 
+Only the active work conversation that received an accepted update can use
+`c247_forward_update`. If an update belongs elsewhere, inspect it with
+`{updateId}`, follow `nextOffset`, and select only the misplaced message
+refs for one destination. Provide an exact `suggestedTicket` if known and
+set `askUser` whenever in doubt. The host checks the original citations and
+asks the user to choose if automatic work is off or the destination is
+unclear. Stop on cancellation. Report any remaining errors in the original
+task separately. Source analysts and recorders cannot forward messages.
+
 The user starts Gmail, Slack and Jira collection through **247C → Updates → Check for updates**. All pending proposals are available in **247C → Tasks** under **Needs you**, including proposed new tasks and session results. Opening the list or selecting proposals does not apply changes. Bulk acceptance is available only through the panel's `acceptInbox` RPC, not through an agent tool or CLI command.
 
 The user selects the analysis account and model in BB's native composer; the default analysis model is Codex Sol. A script exports sources using the locally configured Claude profile on the BB server, without running a model. Unavailable connectors are reported explicitly. Opening the screen does not run a model, and collection does not create task work sessions.

@@ -67,6 +67,9 @@ file to check.
   words. Otherwise the code refuses the record ([conversation.ts](conversation.ts)).
 - Proposed task changes wait until you accept them. If you turn on Automatic
   work, they are accepted automatically, except reported time.
+- If an update reaches the wrong chat, its worker can [forward selected source
+  messages](docs/automatic-work.md#forwarding-misplaced-messages). You choose
+  the destination whenever the match is uncertain or Automatic work is off.
 
 **What it cannot promise**
 

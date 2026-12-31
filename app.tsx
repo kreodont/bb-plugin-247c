@@ -1,4 +1,6 @@
 import { AutomaticWorkPage, ThreadFinishWithoutTimeAction } from "./automatic-work-ui.js";
+import { ForwardSourceForm } from "./source-forward-ui.js";
+import { FORWARD_FORM } from "./source-forward-contracts.js";
 import { BacklogPage } from "./backlog-ui.js";
 import { CreateTaskDialog } from "./create-task-ui.js";
 import { SearchShortcut } from "./search-shortcut.js";
@@ -310,6 +312,7 @@ function SidebarCount() {
 export default definePluginApp((app) => {
   registerFileEditor(app);
   registerDraftChecks(app);
+  app.slots.pendingInteraction({ id: FORWARD_FORM, component: ForwardSourceForm });
   app.slots.experimental_appOverlay({ id: "patch-window-links", component: PatchWindowLinks });
   app.slots.experimental_appOverlay({ id: "search-shortcut", component: SearchShortcut });
   const reviewActivity = createReviewActivityIndicator();

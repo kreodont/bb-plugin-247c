@@ -696,7 +696,10 @@ ${errors.join("\n").slice(0, 16000)}`);
           this.saveCandidate({ ...older, status: "superseded", resolvedAt: now() });
         }
       }
-      const retained = (this.repo.db.prepare("SELECT value_json FROM source_sync_candidates WHERE run_id=? AND status!='superseded'").all(id) as Row[]).map(row => candidateDraft(JSON.parse(String(row.value_json))));
+      // Forwarded records reuse the original receipts but are not analyst
+      // submissions. They must not consume the run's recovery budget.
+      const retained = (this.repo.db.prepare(`SELECT value_json FROM source_sync_candidates WHERE run_id=?
+        AND status!='superseded' AND fingerprint NOT GLOB 'forward:*'`).all(id) as Row[]).map(row => candidateDraft(JSON.parse(String(row.value_json))));
       if (retained.length > 100 || Buffer.byteLength(JSON.stringify(retained)) > 1024 * 1024) throw new PolicyError("The run limit of 100 proposals or 1 MiB was exceeded. The last batch was not saved.");
       for (const report of finalize && !supplement ? reports : []) {
         const range = run.ranges[report.source];

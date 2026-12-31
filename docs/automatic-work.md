@@ -30,6 +30,30 @@ Workers answer directly in the chat without a work checkpoint tool. The final an
 
 **Tasks** shows chats that wait for an answer and unresolved problems of open tasks under **Needs you**, and running agents under **Working now**. **System → Automatic work** lists the same sessions with queued updates, paused tasks and problems of closed tasks. A chat that was archived before **Finish session** has no review to repeat; **Dismiss** stops reporting it and leaves the task, the session and the saved conversation as they are. Turning the mode off prevents further automatic approvals and source-triggered launches; it does not interrupt a response already running. Uncertain deliveries are never blindly retried, and conflicting proposals keep their revision checks and remain available for review.
 
+## Forwarding misplaced messages
+
+The worker that received an accepted source update can select up to eight
+saved messages from it. The receiving task gets their original quotations,
+links and dates as progress records. Its work chat receives one update
+through the usual queue, reusing an existing chat when possible.
+
+Automatic work can forward messages without asking only when **every** selected
+message points to the same single open or waiting task. 247C checks exact
+ticket keys at the start of task titles and primary links to ClickUp tasks,
+Jira issues and GitHub pull requests. A sender, a previous conversation or
+the worker's suggestion alone cannot authorize forwarding.
+
+If Automatic work is off, the worker asks for a check, or the evidence is
+ambiguous, the source chat shows the quotes and a searchable task list.
+Choose a destination and select **Forward**, or **Cancel**. A cancelled
+message needs your confirmation on any later attempt. A stale selection
+or an outstanding destination review leaves the messages unsent.
+
+The original history remains available for review. Correct any inaccurate
+fields separately. Forwarding cannot create a task, change its status,
+record time, relay forwarded messages, or send a reply to the source.
+Duplicate requests do not create more records or notifications.
+
 ## Scheduled checks for waiting tasks
 
 Select the clock on a waiting task or **Schedule check** on its page. The editor uses the planning time zone. A time that is skipped or repeated during a clock change must be adjusted before saving. A saved check keeps its instant if the planning time zone changes.
