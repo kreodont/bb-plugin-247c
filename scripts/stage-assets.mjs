@@ -90,7 +90,7 @@ const missing = [
   ["word navigation", () => output.includes("cursorWordLeft")],
   ["line sorting", () => output.includes("sortLinesAscending")],
   ["comparison editor", () => output.includes("createDiffEditor")],
-  ["configuration highlighting", () => output.includes("highlightNsConfig")],
+  ["JSON highlighting", () => output.includes("highlightJson")],
   ["editor worker bootstrap", () => Object.keys(worker.metafile.inputs).some(path => path.endsWith("/editor/editor.worker.js"))],
 ]
   .filter(([, present]) => !present())

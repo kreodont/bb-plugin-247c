@@ -13,8 +13,8 @@
  * TypeScript) are optional here. The plugin ships the base editor worker only.
  */
 export * as monaco from "monaco-editor/editor/editor.api.js";
-export { highlightNsConfig } from "../lib/ns-config.ts";
-import "./ns-config.css";
+export { highlightJson } from "../lib/json-highlights.ts";
+import "./json-highlights.css";
 import { css, html, json, typescript } from "monaco-editor/editor/editor.main.js";
 
 // Keep syntax highlighting but disable providers that require a separate

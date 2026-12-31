@@ -48,6 +48,57 @@ The patch captures every declared plugin setting, including source account/profi
 - `workProvider`/`workModel` and `syncProvider`/`syncModel` seed new native composers. Blank values leave selection to BB. Review discussions keep the previous worker selection. Hourly checks use nonblank `syncProvider`, `syncModel` and `syncReasoningLevel` settings on every launch. Unset fields, workspace and permissions are reused from the last successful check. Historical requests remain unchanged. For example, set `syncReasoningLevel` to `medium` to avoid inheriting a previous manual check's `max` setting. These choices are saved in the local patch and survive plugin updates.
 - `excludedReviewModels` is a JSON array of exact provider/model pairs for account-specific availability restrictions. Model aliases, dated snapshots and context suffixes are normalized. An exclusion affects only its specified provider.
 
+## JSON highlights
+
+The optional **JSON highlights** setting (`jsonHighlights`) contains a JSON
+array. It is empty by default. Each rule selects an exact file name (case
+insensitive, `.json` or `.jsonc`), a field in an entry, and the value to match.
+For example, the following rules highlight jobs by state and build nodes by URL.
+
+```json
+[
+  {
+    "file": "jobs.json",
+    "containers": ["queue"],
+    "field": "state",
+    "match": "blocked",
+    "color": "amber",
+    "label": "Blocked job"
+  },
+  {
+    "file": "servers.json",
+    "field": "link",
+    "match": {
+      "httpsDomains": ["ci.example.org"],
+      "subdomain": "build-[0-9]+",
+      "checkQuery": { "name": "node" }
+    },
+    "color": "blue",
+    "label": "Build node"
+  }
+]
+```
+
+- Omit `containers` for entries at the root. Use `["", "queue"]` to include
+  root entries and entries inside the named object. Only direct fields count.
+- A string `match` requires an exact value. The HTTPS form checks a single
+  subdomain before one of the specified domains. It rejects user information
+  and nonstandard ports. The subdomain pattern matches the entire DNS label
+  without regard to case. Use letters, digits, hyphens and simple character
+  classes with at most two quantifiers (`+`, `*`, `?`). For example,
+  `build-[0-9]+` matches `build-42`.
+- Optional `checkQuery` requires every occurrence of the named URL parameter,
+  if supplied, to match the subdomain. Both comparisons ignore case. An
+  optional `separator` of `_`, `.` or `-` converts that character to a hyphen
+  in the parameter value before comparison.
+- Colors are `blue`, `green`, `amber`, `red` and `purple`. Hover over a stripe
+  to see the label. Ambiguous entries and incomplete values stay uncolored.
+  Compare keeps diff colors. Rules run in the editor without network requests
+  or changes to file contents. Keep credentials out of the rules.
+
+Use at most 24 rules and 8,192 characters. Files above 1,048,576 UTF-16
+code units skip highlighting. Clear the setting to disable it.
+
 ## Work chat draft checks
 
 This feature is off by default. Choose a BB user skill and an exact model

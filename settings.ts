@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { parseSourceConfig } from "./source-config.js";
 import { parseDraftConfig } from "./draft-checks/contracts.js";
+import { jsonHighlightsSetting } from "./file-editor/lib/highlight-rules.js";
 
 export const timeZoneSchema = z.string().min(1).max(100).refine(value => {
   try { new Intl.DateTimeFormat("en", { timeZone: value }).format(); return true; } catch { return false; }
@@ -13,6 +14,7 @@ export const timeZoneSchema = z.string().min(1).max(100).refine(value => {
 export const excludedReviewModelsSchema = z.array(z.object({ providerId: z.string().min(1).max(200), model: z.string().min(1).max(200) }).strict()).max(100);
 export function parseExcludedReviewModels(value = "[]") { return excludedReviewModelsSchema.parse(JSON.parse(value)); }
 export const settingDescriptors = {
+    jsonHighlights: { type: "string", label: "JSON highlights", description: "Local rules for shading JSON entries by file name and field value. Use an array of rules or leave blank to disable. Never include credentials.", default: "", experimental_multiline: true, experimental_schema: jsonHighlightsSetting },
     draftChecks: { type: "string", label: "Work chat draft checks", description: "Optional JSON with skill, providerId and model. Send reply drafts, the BB user skill and selected references to a hidden reviewer for feedback and automatic revisions. Leave blank to disable.", default: "",
       experimental_schema: z.string().max(4096).refine(value => { try { parseDraftConfig(value); return true; } catch { return false; } }, "Check the draft review settings.") },
     patchLinksInWindow: { type: "boolean", label: "Open diff links in a separate window", description: "On a local Mac, open patch reports from thread storage in a separate, read-only window. Turn this off to use the BB side panel.", default: true },

@@ -30,6 +30,19 @@ it("captures effective local settings outside the code directory and reapplies t
   expect(patchPath(":memory:")).toBeNull();
 });
 
+it("keeps highlighting off for older patches and restores only locally configured rules", async () => {
+  const f = setup();
+  writePatch(f.path, { threadProjectId: "proj_old" });
+  await applyLocalPatch(f.settings, f.database, vi.fn());
+  expect(f.values.jsonHighlights).toBe("");
+  const jsonHighlights = JSON.stringify([{ file: "jobs.json", field: "state", match: "done", label: "Done", color: "blue" }]);
+  await f.settings.experimental_set({ jsonHighlights });
+  expect(readPatch(f.path)).toMatchObject({ threadProjectId: "proj_old", jsonHighlights });
+  Object.assign(f.values, { jsonHighlights: "" });
+  await applyLocalPatch(f.settings, f.database, vi.fn());
+  expect(f.values.jsonHighlights).toBe(jsonHighlights);
+});
+
 it("mirrors explicit BB edits while preserving unrelated file edits for the next reload", async () => {
   const f = setup(); await applyLocalPatch(f.settings, f.database, vi.fn());
   writePatch(f.path, { ...readPatch(f.path), workModel: "local-model" });
@@ -48,6 +61,7 @@ it.each([
   { format: PATCH_FORMAT, settings: { localSettingsPatch: "/another/file" } },
   { format: PATCH_FORMAT, settings: { updateStartHour: 24 } },
   { format: PATCH_FORMAT, settings: { sources: "private-value" } },
+  { format: PATCH_FORMAT, settings: { jsonHighlights: '[{"file":"private-value"}]' } },
   { format: PATCH_FORMAT, settings: { excludedReviewModels: '[{"providerId":"test","model":"x","command":"private-value"}]' } },
 ])("rejects the entire invalid patch without writes or disclosing values: %#", async value => {
   const f = setup(); const raw = JSON.stringify(value); writeFileSync(f.path, raw);

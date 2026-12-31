@@ -2,7 +2,7 @@ import type * as MonacoNs from "monaco-editor";
 
 interface MonacoModule {
   monaco: typeof MonacoNs;
-  highlightNsConfig: typeof import("./ns-config.js").highlightNsConfig;
+  highlightJson: typeof import("./json-highlights.js").highlightJson;
 }
 
 let bootPromise: Promise<MonacoModule> | null = null;

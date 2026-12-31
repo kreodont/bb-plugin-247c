@@ -1,8 +1,19 @@
+# 0.6.8
+
+[JSON highlights](local-configuration.md#json-highlights) are now local to
+each installation. Choose the files, fields, conditions, labels and colors.
+The editor applies no highlights until you add a rule. Existing installations
+that used the fixed colors in 0.6.7 also need local rules. No database
+migration is required.
+
+Draft checks now take wording and tone preferences from the configured writing
+guide and local instructions. Existing review results stay available.
+
 # 0.6.7
 
-The editor now shades sandbox profiles in `ns-config.json` light green and
-production profiles light red. The tint follows the account in the endpoint
-as you edit. Conflicting or unrecognized targets stay uncolored.
+The editor added background colors for a specific JSON configuration format.
+The tint follows the target as you edit. Conflicting or unrecognized targets
+stay uncolored.
 
 When draft checks are enabled, the same style review now produces a revised
 reply automatically. **Copy** takes the revision when one is available.

@@ -1,0 +1,18 @@
+/* Keep text, syntax tokens and selections in the current Monaco theme. */
+.monaco-editor .c247-json-blue { --c247-tint: var(--color-blue-500, #3b82f6); }
+.monaco-editor .c247-json-green { --c247-tint: var(--color-green-500, #22c55e); }
+.monaco-editor .c247-json-amber { --c247-tint: var(--color-amber-500, #f59e0b); }
+.monaco-editor .c247-json-red { --c247-tint: var(--color-red-500, #ef4444); }
+.monaco-editor .c247-json-purple { --c247-tint: var(--color-purple-500, #a855f7); }
+
+.monaco-editor .c247-json-highlight {
+  background-color: color-mix(in srgb, var(--c247-tint) 8%, transparent);
+}
+
+.monaco-editor.vs-dark .c247-json-highlight {
+  background-color: color-mix(in srgb, var(--c247-tint) 11%, transparent);
+}
+
+.monaco-editor .c247-json-edge {
+  box-shadow: inset -2px 0 color-mix(in srgb, var(--c247-tint) 40%, transparent);
+}

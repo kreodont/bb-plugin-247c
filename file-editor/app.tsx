@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type PluginAppBuilder,
   experimental_Diff as Diff,
   experimental_SourceCode as Source,
   experimental_useCodeTheme,
+  useSettings,
   useRpc,
   type PluginFileOpenerProps,
 } from "@get-bb/plugin-sdk/app";
@@ -11,6 +12,7 @@ import type * as MonacoNs from "monaco-editor";
 import type { editorRpcContract } from "./contracts.js";
 import { toast } from "sonner";
 import { CLAIMED_EXTENSIONS, languageForPath } from "./lib/languages.js";
+import { highlightsForFile } from "./lib/highlight-rules.js";
 import {
   loadMonaco,
   overflowWidgetsNode,
@@ -71,6 +73,7 @@ function MonacoFileOpener({
     ...(experimental_hostId === undefined ? {} : { experimental_hostId }),
   }), [kind, projectId, environmentId, threadId, experimental_hostId]);
   const rpc = useRpc<typeof editorRpcContract>();
+  const jsonHighlights = useSettings().values?.jsonHighlights;
   const codeTheme = experimental_useCodeTheme();
   const codeThemeRef = useRef(codeTheme);
   codeThemeRef.current = codeTheme;
@@ -101,7 +104,7 @@ function MonacoFileOpener({
   const [status, setStatus] = useState<
     | { kind: "loading" }
     | { kind: "preview"; openRaw: (line?: number) => void }
-    | { kind: "ready"; active: ActiveEditor; opened: string; monaco: typeof MonacoNs; path: string; source: PluginFileOpenerProps["source"] }
+    | { kind: "ready"; active: ActiveEditor; opened: string; bundle: Awaited<ReturnType<typeof loadMonaco>>; path: string; source: PluginFileOpenerProps["source"] }
     | { kind: "delegate"; reason: string }
     | { kind: "error"; message: string }
   >({ kind: "loading" });
@@ -183,7 +186,6 @@ function MonacoFileOpener({
 
   useEffect(() => {
     let disposed = false;
-    let removeHighlights: (() => void) | undefined;
     setStatus({ kind: "loading" });
     setComparing(false);
     setPreview(null);
@@ -219,7 +221,8 @@ function MonacoFileOpener({
         }
         setDisplayPath(file.absolutePath);
 
-        const { monaco, highlightNsConfig } = await loadMonaco(baseUrl);
+        const bundle = await loadMonaco(baseUrl);
+        const { monaco } = bundle;
         if (disposed) return;
         const container = containerRef.current;
         if (!container) return;
@@ -245,7 +248,6 @@ function MonacoFileOpener({
           overflowWidgetsDomNode: overflowWidgetsNode(),
         });
         editorRef.current = editor;
-        removeHighlights = highlightNsConfig(editor, file.absolutePath);
         const controller = new SaveController({
           initialSha256: file.sha256,
           readContent: () => editor.getValue(),
@@ -272,7 +274,7 @@ function MonacoFileOpener({
         };
         markEditorActive(active);
         editor.onDidFocusEditorWidget(() => markEditorActive(active));
-        setStatus({ kind: "ready", active, opened: file.content, monaco, path: activePath, source });
+        setStatus({ kind: "ready", active, opened: file.content, bundle, path: activePath, source });
 
         editor.onDidChangeModelContent(() => controller.changed());
         editor.addCommand(
@@ -303,7 +305,6 @@ function MonacoFileOpener({
 
     return () => {
       disposed = true;
-      removeHighlights?.();
       controllerRef.current?.dispose();
       controllerRef.current = null;
       if (editorRef.current) forgetEditor(editorRef.current);
@@ -348,9 +349,16 @@ function MonacoFileOpener({
     setOverflowWidgetsTheme(applied.base);
   }, [codeTheme, status]);
 
-  if (status.kind === "delegate") return <Original />;
-
   const ready = status.kind === "ready" && status.path === activePath && status.source === source ? status : null;
+  // Changing rules must never recreate a buffer or discard unsaved edits.
+  // Release the decorations before the editor's passive effect disposes its model.
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const rules = highlightsForFile(ready.active.absolutePath, jsonHighlights);
+    if (rules.length) return ready.bundle.highlightJson(ready.active.editor, rules);
+  }, [ready, jsonHighlights]);
+
+  if (status.kind === "delegate") return <Original />;
   const available = !!ready || !!deferred;
   const patch = isPatchPath(activePath);
   const selectedFile = preview && "files" in preview.review ? preview.review.files[preview.index] : undefined;
@@ -445,7 +453,7 @@ function MonacoFileOpener({
           onSelect={index => setPreview({ ...preview, index })} />
       )}
       {ready && comparing && (
-        <ComparisonPanel active={ready.active} opened={ready.opened} monaco={ready.monaco}
+        <ComparisonPanel active={ready.active} opened={ready.opened} monaco={ready.bundle.monaco}
           path={activePath} source={source} conflict={saveState.kind === "conflict"}
           background={editorBackground(codeTheme.theme)} save={save} />
       )}

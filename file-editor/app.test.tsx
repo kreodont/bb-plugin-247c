@@ -26,7 +26,7 @@ const editor = vi.hoisted(() => ({
   dispose: vi.fn(),
 }));
 const create = vi.hoisted(() => vi.fn(() => editor));
-const highlightNsConfig = vi.hoisted(() => vi.fn());
+const highlightJson = vi.hoisted(() => vi.fn());
 const modified = vi.hoisted(() => ({ onDidFocusEditorWidget: vi.fn(), addCommand: vi.fn() }));
 const original = vi.hoisted(() => ({ dispose: vi.fn() }));
 const diff = vi.hoisted(() => ({
@@ -48,7 +48,7 @@ vi.mock("./lib/monaco-loader.js", () => ({
       KeyMod: { CtrlCmd: 1 },
       KeyCode: { KeyS: 2 },
     },
-    highlightNsConfig,
+    highlightJson,
   }),
   overflowWidgetsNode: () => document.body,
   setOverflowWidgetsTheme: vi.fn(),
@@ -106,14 +106,29 @@ afterEach(cleanup);
 
 it("attaches highlighting to the opened file and cleans it up on navigation without a save", async () => {
   const close = vi.fn(), write = vi.fn();
-  highlightNsConfig.mockReturnValueOnce(close);
-  const absolutePath = "/fixture/cli/ns-config.json";
-  const slot = mount(null, () => ({ ...file, absolutePath }), write, undefined, "cli/ns-config.json");
-  await waitFor(() => expect(highlightNsConfig).toHaveBeenCalledWith(editor, absolutePath));
+  highlightJson.mockReturnValueOnce(close);
+  const rule = { file: "jobs.json", field: "state", match: "active", color: "blue", label: "Active" };
+  const slot = renderSlot(registration, { ...base, path: "data/jobs.json" }, {
+    settings: { jsonHighlights: JSON.stringify([rule, { ...rule, file: "other.json" }]) },
+    rpc: {
+      editorAssets: () => ({ baseUrl: "/assets", expiresAtMs: 99999 }),
+      editorRead: input => ({ ...file, absolutePath: "/fixture/" + (input as { path: string }).path }),
+      editorWrite: write,
+    },
+  });
+  await waitFor(() => expect(highlightJson).toHaveBeenCalledWith(editor, [{ ...rule, containers: [""] }]));
   slot.lifecycle.rerender(<Component {...base} />);
-  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(close).toHaveBeenCalledOnce();
+  expect(highlightJson).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
   expect(editor.setValue).not.toHaveBeenCalled();
+});
+
+it("keeps JSON files unchanged without local highlighting rules", async () => {
+  mount(null, () => ({ ...file, absolutePath: "/fixture/jobs.json" }), undefined, undefined, "jobs.json");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(highlightJson).not.toHaveBeenCalled();
 });
 
 it("displays and copies the full host-native path while retaining relative RPC targets", async () => {
