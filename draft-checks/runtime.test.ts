@@ -40,8 +40,9 @@ async function setup(options: { read?: boolean; model?: string; text?: string; d
     { ...event(12), type: "turn/completed", data: { status: "completed" } },
     { ...event(11), type: "item/completed", data: { item: { type: "agentMessage", id: "a", text } } },
   ]);
-  sdk.stub("threads.message", () => ({ message: { id: messageId, turnId, threadId, sourceSeqStart: 10, sourceSeqEnd: 11,
+  const stubMessage = () => f.harness.inspection.sdk.stub("threads.message", () => ({ message: { id: messageId, turnId, threadId, sourceSeqStart: 10, sourceSeqEnd: 11,
     messageSeq: 11, kind: "conversation", role: "assistant", text }, before: [], after: [] }));
+  stubMessage();
   const emit = () => f.harness.behavior.emitThreadEvent("thread.idle", { thread: { ...worker, status: "idle" }, lastAssistantText: text });
   const status = (index = 0) => f.harness.behavior.callRpc("draftCheck", { ...query, index });
   const cli = () => f.harness.behavior.runCli(["draft-check", threadId, "11", "--json"]);
@@ -64,7 +65,7 @@ async function setup(options: { read?: boolean; model?: string; text?: string; d
     try { await vi.waitFor(() => expect(f.threads.get(reviewer.id)?.archivedAt).toBeTruthy()); }
     finally { service.controller.abort(); await service.done; }
   }
-  return { f, threadId, status, emit, complete, count, cli, query, task };
+  return { f, threadId, status, emit, complete, count, cli, query, task, stubMessage };
 }
 
 it("checks a new reply automatically, keeps both results separate and never starts work on a renderer read", async () => {
@@ -121,6 +122,48 @@ it("also checks drafts from visible assignment workers with acceptance criteria"
   expect(role.tools.map(t => t.name)).toEqual(expect.arrayContaining([STYLE_TOOL, "c247_submit_result"]));
   expect((await cli()).exitCode).toBe(0);
   expect(await status()).toMatchObject({ status: "checking", skill: "missing" });
+});
+
+it("revises only flagged replies in the original review and recovers a verified revision after reload", async () => {
+  const { f, emit, status, complete, count, cli, stubMessage } = await setup();
+  await emit();
+  await vi.waitFor(() => expect(count()).toBe(2));
+  const answer = { drafts: [
+    { index: 1, issues: [], rewrite: "Unrequested change." },
+    { index: 0, issues: ["Drop the sign-off."], rewrite: "Could you check this?" },
+  ] };
+  await complete(answer, true);
+  const expected = { status: "complete", skill: "missing", issues: answer.drafts[1].issues, rewrite: answer.drafts[1].rewrite };
+  expect(await status()).toMatchObject(expected);
+  expect(await status(1)).not.toHaveProperty("rewrite");
+  const kv = f.bb.storage.kv;
+  const saved = await Promise.all((await kv.list("draft-review-v1:")).map(k => kv.get(k)));
+  expect(JSON.stringify(saved)).not.toMatch(/Could you check this|Can you check this|Unrequested change/);
+  await f.reload();
+  expect(await status()).toMatchObject(expected);
+  stubMessage();
+  expect((await cli()).exitCode).toBe(0);
+  expect(f.threads.size).toBe(2);
+  await f.reload();
+  f.harness.inspection.sdk.stub("threads.output", () => ({ output: JSON.stringify({
+    drafts: [{ ...answer.drafts[1], rewrite: "Substituted after the review." }, answer.drafts[0]],
+  }) }));
+  expect(await status()).not.toHaveProperty("rewrite");
+  expect(await status()).toMatchObject({ warnings: expect.arrayContaining([expect.stringContaining("no longer available")]) });
+  expect(f.threads.size).toBe(2);
+});
+
+it("rejects a changed amount without losing feedback or a different draft's valid revision", async () => {
+  const { cli, complete, status } = await setup({ text: reply.replace("Ready.", "Please check $500. Thanks!") });
+  await cli();
+  await complete({ drafts: [
+    { index: 0, issues: ["Shorten."], rewrite: "Can you check this?" },
+    { index: 1, issues: ["Remove closing."], rewrite: "Please check $50." },
+  ] });
+  expect(await status()).toMatchObject({ rewrite: "Can you check this?" });
+  expect(await status(1)).toMatchObject({ status: "complete", issues: ["Remove closing."],
+    warnings: expect.arrayContaining([expect.stringContaining("could not be verified")]) });
+  expect(await status(1)).not.toHaveProperty("rewrite");
 });
 
 it("retains the local warning when the model fails to account for every block", async () => {

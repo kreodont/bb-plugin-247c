@@ -77,12 +77,22 @@ bb plugin config 247c set draftChecks '{"skill":"work-style","providerId":"codex
   247C omits the surrounding conversation, destination lines and dossier.
   Details inside the draft or examples are still included. Use `feedbackLanguage`
   for the language of model comments. The reviewer has no 247C tools. BB
-  retains its archived chat. 247C keeps up to 150 completed checks with
-  fingerprints and comments in plugin storage.
+  retains its archived chat, including the revised wording. 247C keeps up to
+  150 completed checks with fingerprints and comments in plugin storage.
+  It can recover the verified revision from that chat after a reload.
+- **Automatic revisions.** When the model finds a style issue it returns a
+  complete revision with its feedback in the same call. The reply keeps its
+  original language. A missing skill read or destination link alone does not
+  trigger a rewrite. 247C checks the suggested text for changes to numbers,
+  links, mentions and other details. For an explicit chat typo correction it
+  can accept just the corrected value. If a revision fails these checks, the
+  original stays visible. Check the meaning before sending.
 - **Copying.** On BB hosts with the code fence renderer (tested in 0.52.1),
   let 247C render `text` blocks. The card shows feedback as it arrives.
-  **Copy** and **Copy anyway** copy only the original block. The check never
-  edits drafts or delivers them. If a guide is missing, a model is unavailable
+  **Copy** takes the text shown at the top. Expand **Original draft** to compare.
+  **Copy anyway** always copies the original. The saved conversation stays
+  unchanged. The reviewer never sends messages to the recipient or writes to
+  the clipboard. If a guide is missing, a model is unavailable
   or a review takes over two minutes, the card shows an unavailable check.
   The same applies to more than six drafts in one message or drafts over
   8,000 characters. There is no substitute model.
@@ -90,7 +100,9 @@ bb plugin config 247c set draftChecks '{"skill":"work-style","providerId":"codex
 To check a specific saved reply or retry an unavailable result, run
 `bb 247c draft-check <worker-thread-id> <message-seq> --json`. This can start
 a review. Repeating the command while it runs or after success reuses its
-result. To disable new reviews, run `bb plugin config 247c unset draftChecks`.
+result. Reviews from 0.6.5 stay available. An explicit check of one of those
+replies uses the new reviewer once. To disable new reviews, run
+`bb plugin config 247c unset draftChecks`.
 
 ## Existing external patches
 

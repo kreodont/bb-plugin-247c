@@ -35,10 +35,12 @@ it("selects only complete reply blocks, with indices matching BB within the lang
   expect(replyDrafts(quote + "\n\n" + caption + "\n" + fence("Ready."))).toMatchObject([{ index: 1, text: "Ready." }]);
 });
 
-it("keeps facts, destinations and comments out of the review and never rewrites the text", () => {
+it("keeps destinations and comments out of the review and requests same-language revisions in the same pass", () => {
   const content = "Yes — " + "word ".repeat(38) + "now.\n* one\nThanks!";
   const draft = replyDrafts("Private details\n\n" + caption + "\n" + fence(content))[0];
   const prompt = reviewPrompt(config, "The guide", [draft]);
+  expect(prompt).toContain("ORIGINAL language");
+  expect(prompt).toContain('"rewrite":null');
   expect(prompt).not.toContain("Private details");
   expect(prompt).not.toContain("example.org");
   expect(JSON.parse(prompt.split("\n\n").at(-1)!).drafts).toEqual([{ index: 0, text: content, channel: "slack" }]);
@@ -51,7 +53,10 @@ it("keeps facts, destinations and comments out of the review and never rewrites 
 it("does not give a draft a pass for malformed or mismatched model output", () => {
   const a = { index: 0, issues: ["Use a shorter reply."] }, b = { index: 2, issues: [] };
   const data = (drafts: unknown[]) => JSON.stringify({ drafts });
-  expect(parseReview("```json\n" + data([b, a]) + "\n```", [0, 2]).get(0)).toEqual(a.issues);
+  expect(parseReview("```json\n" + data([b, a]) + "\n```", [0, 2]).get(0)).toEqual(a);
+  const parsed = parseReview(data([{ ...b, rewrite: 42 }, { ...a, rewrite: "Please confirm." }]), [0, 2]);
+  expect(parsed.get(0)).toEqual({ ...a, rewrite: "Please confirm." });
+  expect(parsed.get(2)).toEqual({ ...b, rewrite: null });
   for (const bad of ["ok", data([a]), data([a, a]), data([a, { ...b, index: 3 }]), data([a, { ...b, issues: [""] }]),
     data([a, { ...b, send: true }]), data([a, { ...b, issues: ["x".repeat(361)] }])])
     expect(() => parseReview(bad, [0, 2])).toThrow();

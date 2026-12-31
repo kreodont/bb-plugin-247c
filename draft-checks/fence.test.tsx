@@ -88,3 +88,38 @@ it("cannot show a success for a changed block or a missing model result", async 
   expect(screen.getByText("Style check unavailable")).toBeTruthy();
   expect(screen.queryByText("Copy")).toBeNull();
 });
+
+it("shows a revision on completion without a click and keeps the original and its warning available", async () => {
+  const rewrite = "All set.";
+  fake.rpc.call.mockResolvedValueOnce({ ...ready, status: "checking" })
+    .mockResolvedValue({ ...ready, skill: "missing", issues: ["Drop the greeting."], rewrite });
+  const { container } = render(<DraftFence {...props} />);
+  await screen.findByText("Checking style…");
+  act(() => fake.update({ threadId: "t" }));
+  expect(await screen.findByText("Revised draft")).toBeTruthy();
+  expect(container.querySelector("pre")?.textContent).toBe(rewrite);
+  expect(screen.getByText("Drop the greeting.")).toBeTruthy();
+  expect(screen.getByText(/No record of reading/)).toBeTruthy();
+  expect(fake.copy).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /rewrite/i })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await screen.findByText("Copied");
+  expect(fake.copy).toHaveBeenNthCalledWith(1, { text: rewrite });
+  fireEvent.click(screen.getByText("Original draft"));
+  expect(container.querySelector("details pre")?.textContent).toBe(props.code);
+  fireEvent.click(screen.getByRole("button", { name: "Copy anyway" }));
+  await waitFor(() => expect(fake.copy).toHaveBeenNthCalledWith(2, { text: props.code }));
+  expect(fake.rpc.call).toHaveBeenCalledTimes(2);
+});
+
+it("never substitutes a stale rewrite or a result from a failed check", async () => {
+  fake.rpc.call.mockResolvedValue({ ...ready, issues: ["Shorten."], rewrite: "Stale version." });
+  const { container, rerender } = render(<DraftFence {...props} code="Updated text" />);
+  await screen.findByText("Could not verify the check for this text.");
+  expect(container.querySelector("pre")?.textContent).toBe("Updated text");
+  fake.rpc.call.mockResolvedValue({ ...ready, status: "unavailable", issues: ["Shorten."], rewrite: "Stale version." });
+  rerender(<DraftFence {...props} />);
+  await screen.findByText("Style check unavailable");
+  expect(container.querySelector("pre")?.textContent).toBe(props.code);
+  expect(screen.queryByText("Stale version.")).toBeNull();
+});

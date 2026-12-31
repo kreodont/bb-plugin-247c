@@ -68,10 +68,29 @@ function CheckedFence({ message, index, code, Original }: FenceProps) {
   return <DraftCard code={code} result={snapshot.result} />;
 }
 
-export function DraftCard({ code, result }: { code: string; result: DraftResult | "unknown" }) {
+function CopyButton({ text, override, revised }: { text: string; override?: boolean; revised?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      if (!await experimental_copyToClipboard({ text })) throw Error();
+      clearTimeout(timer.current);
+      setCopied(true);
+      timer.current = setTimeout(() => setCopied(false), 1800);
+    } catch { toast.error("Copy failed. Select the draft and copy it manually."); }
+  }
+  return <button type="button" title={revised ? "Copy revised draft" : "Copy original draft"}
+    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring ${
+      revised ? "border-transparent bg-primary text-primary-foreground hover:bg-primary/90" : "border-border bg-background hover:bg-muted"}`}
+    onClick={() => void copy()}>
+    <Icon name={copied ? "Check" : "Copy"} aria-hidden="true" className="size-3.5" />
+    {copied ? "Copied" : override ? "Copy anyway" : "Copy"}
+  </button>;
+}
+
+export function DraftCard({ code, result }: { code: string; result: DraftResult | "unknown" }) {
+  const rewrite = result !== "unknown" && result.status === "complete" && result.issues.length ? result.rewrite : undefined;
   const notices = result === "unknown" ? ["Could not verify the check for this text."] : [
     ...(result.skill === "missing" ? ["No record of reading the writing skill for this reply."] :
       result.skill === "unknown" && result.status !== "checking" ? ["The writing skill read could not be verified."] : []),
@@ -80,18 +99,16 @@ export function DraftCard({ code, result }: { code: string; result: DraftResult 
   const checking = result !== "unknown" && result.status === "checking";
   const unavailable = result === "unknown" || result.status === "unavailable";
   const clear = !notices.length && !checking && !unavailable;
-  const label = unavailable ? "Style check unavailable" : checking ? "Checking style…" :
+  const label = rewrite ? "Notes on the original" : unavailable ? "Style check unavailable" : checking ? "Checking style…" :
     notices.length ? "Review before copying" : "No style issues found";
-  async function copy() {
-    try {
-      if (!await experimental_copyToClipboard({ text: code })) throw Error();
-      clearTimeout(timer.current);
-      setCopied(true);
-      timer.current = setTimeout(() => setCopied(false), 1800);
-    } catch { toast.error("Copy failed. Select the draft and copy it manually."); }
-  }
   return <div data-c247-draft="" className="not-prose my-2 min-w-0 overflow-hidden rounded-lg border border-border bg-muted/20">
-    <pre className="m-0 max-h-96 overflow-auto whitespace-pre-wrap break-words bg-transparent p-3 font-sans text-sm leading-relaxed text-foreground select-text">{code}</pre>
+    {rewrite && <div className="flex items-center justify-between gap-2 px-3 pt-2 text-xs">
+      <span className="flex items-center gap-1.5 font-medium text-foreground">
+        <Icon name="Edit" className="size-3.5" aria-hidden="true" />Revised draft
+      </span>
+      <CopyButton key={rewrite} text={rewrite} revised />
+    </div>}
+    <pre className="m-0 max-h-96 overflow-auto whitespace-pre-wrap break-words bg-transparent p-3 font-sans text-sm leading-relaxed text-foreground select-text">{rewrite ?? code}</pre>
     <div className={`flex flex-wrap items-start gap-2 border-t border-border px-3 py-2 text-xs ${
       unavailable || notices.length ? "bg-amber-500/5" : "bg-background"}`}>
       <div role="status" aria-live="polite" className="min-w-0 flex-1 basis-48">
@@ -105,11 +122,14 @@ export function DraftCard({ code, result }: { code: string; result: DraftResult 
           {notices.map((note, i) => <li key={i} className="break-words leading-5">{note}</li>)}
         </ul>}
       </div>
-      <button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 font-medium whitespace-nowrap hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => void copy()}>
-        <Icon name={copied ? "Check" : "Copy"} aria-hidden="true" className="size-3.5" />
-        {copied ? "Copied" : clear ? "Copy" : "Copy anyway"}
-      </button>
+      {!rewrite && <CopyButton key={code} text={code} override={!clear} />}
     </div>
+    {rewrite && <div className="flex flex-wrap items-start gap-2 border-t border-border bg-background px-3 py-2 text-xs">
+      <details className="min-w-0 flex-1 basis-40">
+        <summary className="cursor-pointer py-1.5 font-medium text-foreground">Original draft</summary>
+        <pre className="m-0 max-h-96 overflow-auto whitespace-pre-wrap break-words bg-transparent py-2 font-sans text-sm leading-relaxed text-foreground select-text">{code}</pre>
+      </details>
+      <CopyButton key={code} text={code} override />
+    </div>}
   </div>;
 }

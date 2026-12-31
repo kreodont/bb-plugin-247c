@@ -52,10 +52,11 @@ file to check.
   you chose. It is told to show the result itself and to ask before it sends,
   changes or publishes anything outside
   ([automation-prompts.ts](automation-prompts.ts)).
-- With draft checks on, new reply drafts show style feedback and a warning
-  if BB cannot confirm the worker read the guide for that reply. **Copy anyway**
-  copies your original text even while the check is running. Nothing is sent to
-  the recipient.
+- With draft checks on, the reviewer suggests a revision automatically when
+  it finds a style issue. **Copy** takes the revised text when shown.
+  Expand **Original draft** to compare or use **Copy anyway** to copy the
+  original. BB still warns if it cannot confirm the worker read the guide.
+  Nothing goes to the recipient.
 - That is an instruction, not a lock. 247C does not intercept the tools an agent
   already has. If an agent must never send mail, take that permission away in the
   provider's own settings.

@@ -1,3 +1,12 @@
+# 0.6.6
+
+When draft checks are enabled, the same style review now produces a revised
+reply automatically. **Copy** takes the revision when one is available.
+Expand **Original draft** to compare the two and use **Copy anyway** for
+the untouched message. Feedback stays visible. The review does not change
+your conversation or send the reply. Opening an old chat starts no new
+reviews. No database migration or settings change is required.
+
 # 0.6.5
 
 Work chats can now show feedback next to a reply before you copy it. 247C

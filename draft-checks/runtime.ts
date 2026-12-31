@@ -5,8 +5,9 @@ import type { Repository } from "../repository.js";
 import { modelIdentity } from "../recorder.js";
 import { parseExcludedReviewModels, type LocalSettings } from "../settings.js";
 import type { ThreadRouting } from "../thread-routing.js";
-import { draftResultSchema, parseDraftConfig, type DraftQuery } from "./contracts.js";
-import { digest, inspectDraft, messageKey, parseReview, replyDrafts, reviewerInstructions, reviewPrompt } from "./review.js";
+import { comparableText, draftResultSchema, MAX_DRAFT_LENGTH, parseDraftConfig, type DraftQuery, type DraftResult } from "./contracts.js";
+import { digest, inspectDraft, messageKey, parseReview, replyDrafts, reviewerInstructions, reviewInputs, reviewPrompt } from "./review.js";
+import { safeRevision } from "./rewrite.js";
 import { loadStyle, readEvidence } from "./style.js";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["spawn"]>>;
@@ -16,7 +17,10 @@ const TIMEOUT = 120_000;
 const jobSchema = z.object({
   key: z.string().regex(/^[a-f0-9]{64}$/), started: z.number(), worker: z.string(), provider: z.string(),
   reviewer: z.string().nullable(), settings: z.string(), promptDigest: z.string().optional(),
-  items: z.array(draftResultSchema.extend({ index: z.number().int() })).min(1).max(16),
+  revisions: z.literal(true).optional(),
+  items: z.array(draftResultSchema.omit({ rewrite: true }).extend({
+    index: z.number().int(), rewriteDigest: draftResultSchema.shape.digest.optional(),
+  })).min(1).max(16),
 });
 type Job = z.infer<typeof jobSchema>;
 const pending = (job: Job) => job.items.some(r => r.status === "checking");
@@ -28,6 +32,7 @@ const unavailable = (job: Job) => {
 // Rendering a fence, scrolling or opening a second window is strictly read-only.
 export class DraftChecks {
   private jobs = new Map<string, Job>();
+  private revisions = new WeakMap<Job, Map<number, string>>();
   private launching = new Set<string>();
   private finishing = new Set<string>();
   private controller = new AbortController();
@@ -71,13 +76,31 @@ export class DraftChecks {
     if (context.origin.pluginId !== this.bb.pluginId || typeof context.pluginMetadata.draftReviewKey !== "string") return;
     return { skills: [], tools: [], instructions: reviewerInstructions };
   }
-  status(input: DraftQuery) {
+  async status(input: DraftQuery): Promise<DraftResult | null> {
     const job = this.jobs.get(messageKey(input));
     if (!job || job.settings !== digest(this.settings().draftChecks) || !this.worker(input.threadId)) return null;
     const item = job.items.find(r => r.index === input.index);
     if (!item) return null;
-    const { index: _, ...result } = item;
-    return result;
+    const { index, rewriteDigest, ...result } = item;
+    if (!rewriteDigest || result.status !== "complete") return result;
+    // Keep near-copies of messages out of persistent plugin storage. After
+    // reload, recover only revisions previously verified for this exact block.
+    let cached = this.revisions.get(job);
+    if (!cached && job.reviewer) {
+      try {
+        const { output } = await this.bb.sdk.threads.output({ threadId: job.reviewer });
+        const saved = parseReview(output ?? "", job.items.map(r => r.index));
+        cached = new Map();
+        for (const row of job.items) {
+          const revision = saved.get(row.index)?.rewrite?.trim();
+          if (revision && digest(revision) === row.rewriteDigest) cached.set(row.index, revision);
+        }
+        this.revisions.set(job, cached);
+      } catch { /* The user may have deleted the hidden review. */ }
+    }
+    if (this.jobs.get(job.key) !== job || job.settings !== digest(this.settings().draftChecks)) return null;
+    const rewrite = cached?.get(index);
+    return rewrite ? { ...result, rewrite } : { ...result, warnings: [...result.warnings, "The revised text is no longer available."] };
   }
   async style(threadId: string, signal: AbortSignal) {
     const config = parseDraftConfig(this.settings().draftChecks);
@@ -115,10 +138,10 @@ export class DraftChecks {
     const key = messageKey({ threadId, turnId: message.turnId, messageId: message.id });
     const previous = this.jobs.get(key);
     if (this.launching.has(key) || (previous && (pending(previous) || currentTurn ||
-        (previous.settings === digest(settings.draftChecks) && previous.items.every(r => r.status === "complete"))))) return previous?.items ?? null;
+        (previous.revisions && previous.settings === digest(settings.draftChecks) && previous.items.every(r => r.status === "complete"))))) return previous?.items ?? null;
     const drafts = replyDrafts(message.text).slice(0, 16);
     if (!drafts.length) return null;
-    const job: Job = { key, started: Date.now(), worker: threadId, provider: config.providerId, reviewer: null,
+    const job: Job = { key, started: Date.now(), worker: threadId, provider: config.providerId, reviewer: null, revisions: true,
       settings: digest(settings.draftChecks), items: drafts.map(d => ({ ...inspectDraft(d, config), index: d.index,
         model: config.model, skill: "unknown", status: "checking", issues: [] })) };
     this.launching.add(key);
@@ -130,7 +153,7 @@ export class DraftChecks {
       for (const item of job.items) item.skill = skill;
       await this.save(job);
       stage = "draft size or workspace";
-      if (drafts.length > 6 || drafts.some(d => d.text.length > 8000) || !thread.environmentId) throw Error("Draft limits or workspace unavailable.");
+      if (drafts.length > 6 || drafts.some(d => d.text.length > MAX_DRAFT_LENGTH) || !thread.environmentId) throw Error("Draft limits or workspace unavailable.");
       const { hostId } = await this.bb.sdk.environments.get({ environmentId: thread.environmentId });
       if (!hostId) throw Error("Missing host.");
       const route = await this.routing.review(hostId);
@@ -206,10 +229,25 @@ export class DraftChecks {
           events.some(e => e.type === "item/completed" && !["userMessage", "agentMessage", "reasoning"].includes(e.data.item.type)))
           throw Error("Unverified review.");
         const results = parseReview(output, job.items.map(item => item.index));
+        const originals = reviewInputs(request.input[0].text);
+        const revisions = new Map<number, string>();
         for (const item of job.items) {
-          item.issues = results.get(item.index)!;
+          const verdict = results.get(item.index)!;
+          item.issues = verdict.issues;
+          const original = originals.get(item.index);
+          if (job.revisions && item.issues.length) {
+            const rewrite = original && digest(comparableText(original.text)) === item.digest
+              ? safeRevision(original, verdict.rewrite) : undefined;
+            if (rewrite) {
+              revisions.set(item.index, rewrite);
+              item.rewriteDigest = digest(rewrite);
+            } else if (verdict.rewrite) {
+              item.warnings.push("The revision could not be verified. Showing the original.");
+            }
+          }
           item.status = "complete";
         }
+        this.revisions.set(job, revisions);
       } else if (thread.status !== "error" && Date.now() - job.started < TIMEOUT) return;
       else unavailable(job);
     } catch {

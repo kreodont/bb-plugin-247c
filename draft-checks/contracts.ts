@@ -20,8 +20,14 @@ export const draftQuerySchema = z.object({
 export type DraftQuery = z.infer<typeof draftQuerySchema>;
 
 const feedback = z.array(z.string().trim().min(1).max(360)).max(3);
+export const MAX_DRAFT_LENGTH = 8000;
+const revision = z.string().min(1).max(MAX_DRAFT_LENGTH);
 export const reviewSchema = z.object({
-  drafts: z.array(z.object({ index: z.number().int().nonnegative(), issues: feedback }).strict()).min(1).max(6),
+  drafts: z.array(z.object({
+    index: z.number().int().nonnegative(), issues: feedback,
+    // Keep valid feedback and the other drafts if a revision is malformed.
+    rewrite: revision.nullish().catch(null),
+  }).strict()).min(1).max(6),
 }).strict();
 export const draftResultSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -29,6 +35,7 @@ export const draftResultSchema = z.object({
   skill: z.enum(["read", "missing", "unknown"]),
   warnings: z.array(z.string().max(240)).max(8),
   issues: feedback,
+  rewrite: revision.optional(),
   model: name,
 }).strict();
 export type DraftResult = z.infer<typeof draftResultSchema>;
