@@ -5,6 +5,7 @@ import { DAY_TIME_ZONE } from "./day-contracts.js";
 import { z } from "zod";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { parseSourceConfig } from "./source-config.js";
+import { parseDraftConfig } from "./draft-checks/contracts.js";
 
 export const timeZoneSchema = z.string().min(1).max(100).refine(value => {
   try { new Intl.DateTimeFormat("en", { timeZone: value }).format(); return true; } catch { return false; }
@@ -12,6 +13,8 @@ export const timeZoneSchema = z.string().min(1).max(100).refine(value => {
 export const excludedReviewModelsSchema = z.array(z.object({ providerId: z.string().min(1).max(200), model: z.string().min(1).max(200) }).strict()).max(100);
 export function parseExcludedReviewModels(value = "[]") { return excludedReviewModelsSchema.parse(JSON.parse(value)); }
 export const settingDescriptors = {
+    draftChecks: { type: "string", label: "Work chat draft checks", description: "Optional JSON with skill, providerId and model. Send new reply drafts, the BB user skill and selected references to a hidden style reviewer. Leave blank to disable.", default: "",
+      experimental_schema: z.string().max(4096).refine(value => { try { parseDraftConfig(value); return true; } catch { return false; } }, "Check the draft review settings.") },
     patchLinksInWindow: { type: "boolean", label: "Open diff links in a separate window", description: "On a local Mac, open patch reports from thread storage in a separate, read-only window. Turn this off to use the BB side panel.", default: true },
     automaticProcessing: { type: "boolean", label: "Automatic task work", description: "Accept new source proposals and review results except reported time. Start work chats with the configured account; external writes still require your approval. Enabling does not process the existing backlog.", default: false },
     automaticMaximumWorkers: { type: "number", label: "Automatic work: concurrent chats", default: 2, experimental_schema: z.number().int().min(1).max(5) },

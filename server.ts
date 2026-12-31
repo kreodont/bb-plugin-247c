@@ -1,4 +1,6 @@
 import { SourceThreadArchives } from "./source-thread-archives.js";
+import { DraftChecks } from "./draft-checks/runtime.js";
+import { STYLE_TOOL, styleInstructions } from "./draft-checks/style.js";
 import { WaitingScheduler } from "./waiting-scheduler.js";
 import { AutomaticWork } from "./automatic-work.js";
 import { automaticWorkGuide } from "./automation-prompts.js";
@@ -94,6 +96,9 @@ export default async function plugin(bb: BbPluginApi) {
   const search = new TaskSearch(repo, bb, () => bb.realtime.publish("search-changed", {}));
   const getSettings = async (): Promise<SettingsView> => settings.get();
   const threadRouting = new ThreadRouting(bb, async () => (await settings.get()).threadProjectId);
+  const draftChecks = new DraftChecks(bb, repo, threadRouting, () => configuration);
+  await draftChecks.load();
+  bb.onDispose(() => draftChecks.dispose());
   const backlog = new BacklogReview(bb, repo, threadRouting, () => configuration);
   const externalAnalysis = new ExternalAnalysis(bb, join(dirname(db.name), "script-analysis"), threadRouting, () => configuration);
   await externalAnalysis.load();
@@ -135,6 +140,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const openReview = createReviewOpener(bb);
   bb.rpc.register(rpcContract, {
+    draftCheck: input => draftChecks.status(input),
     automationState: () => automatic.state(),
     automationSet: async ({ enabled }) => { await settings.experimental_set({ automaticProcessing: enabled }); configuration = await settings.get(); return automatic.state(); },
     monthlyWaitingSet: async ({ enabled }) => { await settings.experimental_set({ monthlyWaitingChecks: enabled }); configuration = await settings.get(); waiting.enroll(); return automatic.state(); },
@@ -416,6 +422,11 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.registerTool({ name: "c247_script_analysis_result", description: "Submit the complete saved-source analysis. Correct any validation errors and resubmit until saved successfully. The existing updater then validates and imports pending proposals; no task changes are applied.", parameters: scriptAnalysisResultSchema, execute: (input, ctx) => externalAnalysis.submit(ctx.threadId, input).then(boundedJson) });
   bb.agents.registerTool({ name: "c247_script_analysis_select", description: "Submit interpretations following the supplied selection schema. Select citation refs and skipped record refs from the saved catalog; never provide source IDs, dates or quotation text. saved:false retains the attempt but requires correction. saved:true means awaiting import, not imported or approved.", parameters: scriptAnalysisSelectionInputSchema, execute: (input, ctx) => externalAnalysis.select(ctx.threadId, input).then(boundedJson) });
   bb.agents.registerTool({ name: "c247_script_analysis_sources", description: "Read this analysis's frozen reference catalog, including after context compaction. No external source requests. Omit record to list records; supply record such as r3 to read its passages. Continue with nextOffset until null.", parameters: z.object({ record: z.string().max(40).optional(), offset: z.number().int().min(0).default(0) }).strict(), execute: (input, ctx) => externalAnalysis.sources(ctx.threadId, input.record, input.offset).then(boundedJson) });
+  bb.agents.registerTool({
+    name: STYLE_TOOL, description: "Read the current writing skill and its selected examples for a reply draft in this conversation.",
+    instructions: styleInstructions, parameters: z.object({}).strict(),
+    execute: (_, ctx) => draftChecks.style(ctx.threadId, ctx.signal),
+  });
   const workerBriefs = new Map<string, { key: string; text: string }>(), related = new RelatedNotes(repo);
   bb.agents.registerTool({ name: "c247_script_analysis_context", description: "Read deferred task or pending-proposal context from this analysis's frozen dataset. Supply contextRef as ref, start at offset=0 and follow every nextOffset. No external requests.", parameters: z.object({ ref: z.string().max(40), offset: z.number().int().min(0).default(0) }).strict(), execute: (input, ctx) => externalAnalysis.context(ctx.threadId, input.ref, input.offset).then(boundedJson) });
   bb.agents.registerTool({ name: "c247_backlog_next", description: "Read the next unfinished backlog task. Request includeIndex once at the start or after compaction. Does not change tasks.", parameters: z.object({ includeIndex: z.boolean().default(false) }).strict(), execute: ({ includeIndex }, ctx) => boundedJson(backlog.next(ctx.threadId, includeIndex)) });
@@ -438,6 +449,8 @@ export default async function plugin(bb: BbPluginApi) {
     return text;
   });
   bb.agents.configure((context) => {
+    const draftReviewer = draftChecks.configure(context);
+    if (draftReviewer) return draftReviewer;
     const backlogConfiguration = backlog.configure(context);
     if (backlogConfiguration) return backlogConfiguration;
     const external = externalAnalysis.configure(context);
@@ -489,12 +502,25 @@ export default async function plugin(bb: BbPluginApi) {
       : worker && session
         ? [conversation ? "" : draftTimingGuide, freshContext, emptyChat ? emptyChatInstructions(session, configuration.automaticProcessing) : "", configuration.automaticProcessing && conversation ? automaticWorkGuide : "", replyVerificationGuide, draftDestinationGuide].filter(Boolean).join("\n\n") : "";
     const timeTools = ["c247_day", "c247_plan_add", "c247_time_edit", "c247_plan_move", "c247_time_report"];
-    return { skills: [], tools: reviewer ? [] : worker ? ["c247_read", "c247_knowledge", ...timeTools, ...(conversation ? [] : ["c247_submit_result"])] : ["c247_tasks", "c247_read", "c247_knowledge", "c247_create", "c247_propose", "c247_sync_status", "c247_sync_start", ...timeTools],
+    const writing = worker && configuration.draftChecks ? [STYLE_TOOL] : [];
+    return { skills: [], tools: reviewer ? [] : worker ? ["c247_read", "c247_knowledge", ...writing, ...timeTools, ...(conversation ? [] : ["c247_submit_result"])] : ["c247_tasks", "c247_read", "c247_knowledge", "c247_create", "c247_propose", "c247_sync_status", "c247_sync_start", ...timeTools],
       ...(reviewer || worker || localInstructions ? { instructions: instructions(reviewer ? "This is a separate 247C recording/review session. Use only the supplied snapshots. Do not invoke tools or delegate. Return the requested JSON." : workerGuide) } : {}) };
   });
 
   bb.experimental_hooks.on("message.dispatch", (context) => runtime.prepareDispatch(context));
   bb.events.on("thread.created", async ({ thread }) => { backlog.created(thread); await runtime.created(thread); await sync.created(thread); });
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {
+    void draftChecks.onIdle(thread, lastAssistantText).catch(() => bb.log.warn("Could not start the work chat draft check."));
+  });
+  bb.background.service("draft-checks", {
+    async start(signal) {
+      while (!signal.aborted) {
+        try { await draftChecks.tick(); }
+        catch { if (!signal.aborted) bb.log.warn("Could not finish a draft check."); }
+        await sleep(2000, signal);
+      }
+    },
+  });
   for (const event of ["thread.idle", "thread.failed", "thread.deleted"] as const) {
     bb.events.on(event, async ({ thread }) => {
       await externalAnalysis.ended(thread.id);
@@ -625,6 +651,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb 247c local-patch [--json]
   bb 247c diff <absolute-patch-path> [--line N] [--json]
   bb 247c diff-links [--json]
+  bb 247c draft-check <worker-thread-id> <message-seq> [--json]
   bb 247c list [--history] [--json]
   bb 247c show <task-id> [--json]
   bb 247c knowledge [query] [--offset N] [--id entry-id] [--json]
@@ -644,6 +671,7 @@ Use the 247C panel to approve, archive or finish sessions.
       { name: "local-patch", summary: "Show local settings patch location and consistency without account values", usage: "bb 247c local-patch [--json]" },
       { name: "diff", summary: "Open a patch from this thread in a separate window on a local Mac", usage: "bb 247c diff <absolute-patch-path> [--line N] [--json]" },
       { name: "diff-links", summary: "Get Markdown links to file sections in this thread's saved patches", usage: "bb 247c diff-links [--json]" },
+      { name: "draft-check", summary: "Check one saved work chat reply with the configured model or return its existing result", usage: "bb 247c draft-check <worker-thread-id> <message-seq> [--json]" },
       { name: "list", summary: "List task dossiers", usage: "bb 247c list [--history] [--json]" },
       { name: "show", summary: "Read a dossier and its evidence", usage: "bb 247c show <task-id> [--json]" },
       { name: "knowledge", summary: "Search conversation notes and imported documents", usage: "bb 247c knowledge [query] [--offset N] [--id entry-id] [--json]" },
@@ -660,6 +688,7 @@ Use the 247C panel to approve, archive or finish sessions.
         const json = argv.includes("--json");
         const history = argv.includes("--history");
         const [command, ...args] = argv.filter((a) => a !== "--json" && a !== "--history");
+        if (ctx.threadId && draftChecks.isReviewer(ctx.threadId)) throw new PolicyError("The draft reviewer cannot use the 247C CLI.");
         if (!command || command === "help" || command === "--help") return { exitCode: 0, stdout: usage };
         let value: unknown;
         if (command === "local-patch" && args.length === 0) {
@@ -674,6 +703,10 @@ Use the 247C panel to approve, archive or finish sessions.
             const path = patchPath(db.name), patch = path ? readPatch(path) : {};
             value = { path, mode: "managed", format: PATCH_FORMAT, settings: Object.keys(patch), matchesSettings: Object.entries(patch).every(([key, value]) => current[key as keyof typeof current] === value) };
           }
+        } else if (command === "draft-check" && args.length === 2) {
+          independentCaller(ctx.threadId);
+          value = await draftChecks.check(z.string().min(1).max(200).parse(args[0]), z.coerce.number().int().positive().parse(args[1]));
+          if (!value) throw new PolicyError("No complete reply draft was found at this message.");
         } else if (command === "diff-links" && args.length === 0) {
           if (!ctx.threadId) throw new PolicyError("Run diff-links in the thread that owns the report.");
           const reports = await workerPatches(bb, ctx.threadId);

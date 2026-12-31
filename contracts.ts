@@ -1,3 +1,4 @@
+import { draftQuerySchema, draftResultSchema } from "./draft-checks/contracts.js";
 import { waitingChangeSchema, waitingScheduleSchema } from "./waiting-schedule.js";
 import { automationSessionSchema, automationStateSchema } from "./automation-contracts.js";
 import { backlogRpcContract } from "./backlog-contracts.js";
@@ -328,6 +329,7 @@ export const scriptAnalysisSelectionInputSchema = z.object({
 }).strict();
 
 export const rpcContract = defineRpcContract({
+  draftCheck: { input: draftQuerySchema, output: draftResultSchema.nullable() },
   automationState: { input: z.object({}).strict(), output: automationStateSchema },
   automationSet: { input: z.object({ enabled: z.boolean() }).strict(), output: automationStateSchema },
   monthlyWaitingSet: { input: z.object({ enabled: z.boolean() }).strict(), output: automationStateSchema },

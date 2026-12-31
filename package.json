@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-247c",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -19,6 +19,7 @@
     "host": "./file-editor/host.ts"
   },
   "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.37",
     "@hugeicons/core-free-icons": "^4.1.3",
     "@hugeicons/react": "^1.1.6",
     "@modelcontextprotocol/sdk": "1.30.0",
@@ -29,7 +30,6 @@
     "cron-parser": "^5.5.0"
   },
   "devDependencies": {
-    "@get-bb/plugin-sdk": "0.6.37",
     "@pierre/diffs": "^1.2.9",
     "@radix-ui/react-alert-dialog": "^1.1.19",
     "@radix-ui/react-context-menu": "^2.3.3",

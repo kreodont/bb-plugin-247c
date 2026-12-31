@@ -321,12 +321,13 @@ def restore_to_new(path, destination):
             db.commit()
         settings = json.loads((root / "settings/247c.json").read_text())
         settings["hourlyUpdates"] = False
-        # Paths, project IDs and automation IDs belong to the original computer.
+        # Paths, project IDs, automation IDs and the approved writing
+        # skill/provider pair belong to the original computer.
         # In particular, an old patch must not re-enable them on first activation.
         for key, value in {"threadProjectId": "", "localSettingsPatch": "",
                            "calendarReaderCommand": "[]", "sourceImportRoot": "",
                            "dayPlannerProjectId": "", "dayPlannerAutomationId": "",
-                           "backlogProvider": "", "backlogModel": ""}.items():
+                           "backlogProvider": "", "backlogModel": "", "draftChecks": ""}.items():
             if key in settings:
                 settings[key] = value
         dump(root / "settings/247c.for-restore.json", settings)

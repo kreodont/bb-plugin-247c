@@ -1,3 +1,15 @@
+# 0.6.5
+
+Work chats can now show feedback next to a reply before you copy it. 247C
+checks whether the worker read your writing guide for that reply and asks a
+separate model to review the wording. **Copy anyway** keeps the original text
+available when the reviewer has concerns or cannot finish.
+
+[Draft checks](local-configuration.md#work-chat-draft-checks) are off by
+default. Enabling them sends the draft, writing guide and chosen examples to
+the configured reviewer in a hidden BB thread. No database migration is
+required.
+
 # 0.6.4
 
 Gmail can return the same threads with different count estimates. When a short

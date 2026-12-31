@@ -75,6 +75,15 @@ For corporate use, register a separate BB provider (for example `claude-work`) a
 login profile and account. Do not redirect personal `claude-code`. Account
 identities, profile paths and chosen defaults belong in local configuration.
 
+## Optional writing checks
+
+Enable [work chat draft checks](local-configuration.md#work-chat-draft-checks)
+only when the user has selected a reviewer and authorized sending the draft
+text, writing guide and examples to it. Verify the BB user skill, reference
+paths and exact provider model locally. Check a user-approved example before
+relying on it. Keep guide names, corrections and examples in local settings
+and user skills.
+
 ## Settings that survive updates
 
 Keep installation-specific values in a private JSON settings patch outside the

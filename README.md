@@ -23,6 +23,10 @@ file to check.
   task history, chats and up to three saved notes that match the task. They run
   through your own provider accounts. The `relatedNotes` setting keeps notes from
   other tasks out of a chat.
+- [Draft checks](docs/local-configuration.md#work-chat-draft-checks) are optional.
+  When enabled, a separate model sees the reply text, the type of service and
+  your chosen writing guide with its selected examples. BB keeps the hidden
+  review chat. Your task dossier stays out of the review prompt.
 - 247C keeps and searches only the chats that belong to its tasks. The built-in
   file editor reads and saves the files you open in it.
 
@@ -48,6 +52,10 @@ file to check.
   you chose. It is told to show the result itself and to ask before it sends,
   changes or publishes anything outside
   ([automation-prompts.ts](automation-prompts.ts)).
+- With draft checks on, new reply drafts show style feedback and a warning
+  if BB cannot confirm the worker read the guide for that reply. **Copy anyway**
+  copies your original text even while the check is running. Nothing is sent to
+  the recipient.
 - That is an instruction, not a lock. 247C does not intercept the tools an agent
   already has. If an agent must never send mail, take that permission away in the
   provider's own settings.
@@ -421,26 +429,18 @@ Source layout: `app.tsx` is the panel, `server.ts` exposes BB surfaces, `reposit
 npm ci --include=dev
 npm run typecheck
 npm test
-bb plugin build
-bb plugin install . --yes
+npm run build
+bb plugin doctor .
 ```
 
 For an installed plugin, use `bb plugin dev`, or build and run `bb plugin reload 247c`. Reloads preserve open conversations; interrupted reviews require a retry. Inspect status with `bb plugin list` and logs with `bb plugin logs 247c`.
 
 Tests cover multi-turn conversations, finishing with the button, pagination, provenance, atomic saves, cancellation, retry and reload. They use the official `@get-bb/plugin-sdk/testing`, real SQLite and the frontend harness to verify revisions, evidence, apply/undo behavior, session boundaries, model changes, repairs, cancellation during file reads and core UI workflows. Requires BB ≥ 0.42 and the pinned Plugin SDK 0.4.47.
 
-Build release artifacts with the stable BB 0.42.1 CLI so their SDK metadata
-matches the minimum supported runtime. A development BB can have a newer SDK
-even when its BB version number is the same. On macOS or Linux, bypass a
-development runtime's `BB_CLI` override when building a release:
-
-```sh
-env -u BB_CLI -u BB_CLI_DIR npx --package=bb-app@0.42.1 bb plugin build
-```
-
-Check that both `dist/server.meta.json` and `dist/app.meta.json` report
-`sdkVersion: "0.4.47"`, then verify installation in a separate stable BB instance
-before tagging the release. Keep runtime data and verification logs outside Git.
+Build release artifacts with the stable BB CLI. The build also stages the file
+editor assets. Check the version and SDK in `dist/{app,host,server}.meta.json`
+and test the build in an isolated installation. Keep your regular installation
+on its managed Git source. Keep runtime data and verification logs outside Git.
 
 Finishing a conversation can include an optional, evidence-backed reported-time estimate in its normal proposal. Each time part is reviewed independently and is applied only on acceptance. See [Session reported time](docs/session-reported-time.md).
 

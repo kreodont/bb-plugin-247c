@@ -48,6 +48,50 @@ The patch captures every declared plugin setting, including source account/profi
 - `workProvider`/`workModel` and `syncProvider`/`syncModel` seed new native composers. Blank values leave selection to BB. Review discussions keep the previous worker selection. Hourly checks use nonblank `syncProvider`, `syncModel` and `syncReasoningLevel` settings on every launch. Unset fields, workspace and permissions are reused from the last successful check. Historical requests remain unchanged. For example, set `syncReasoningLevel` to `medium` to avoid inheriting a previous manual check's `max` setting. These choices are saved in the local patch and survive plugin updates.
 - `excludedReviewModels` is a JSON array of exact provider/model pairs for account-specific availability restrictions. Model aliases, dated snapshots and context suffixes are normalized. An exclusion affects only its specified provider.
 
+## Work chat draft checks
+
+This feature is off by default. Choose a BB user skill and an exact model
+available on the review host. Check that the selected provider may receive
+work drafts, the skill and the listed references. Each qualifying reply can
+use a model call and count toward usage or billing.
+
+```sh
+bb plugin config 247c set draftChecks '{"skill":"work-style","providerId":"codex","model":"gpt-6.1-terra","references":["references/examples.md"],"checks":["signoff","long-dash","long-sentence","formatting"]}'
+```
+
+- **What gets checked.** In a 247C work chat or assignment the worker is asked to
+  call `c247_draft_style` before each reply. A completed answer can contain
+  several drafts. Give each a destination line naming the service or identifying
+  it as a reply, then a closed, top-level Markdown fence with language `text`.
+  Detection uses the line and block format. Unlabelled prose, code, interrupted
+  answers and ordinary BB chats are outside the check. Opening old chats does
+  not start reviews.
+- **What the warning means.** BB looks for the selected skill file read or a
+  successful guide tool call in the same turn before the message. Evidence of
+  reading a file cannot prove the worker followed it. The optional local checks
+  flag closing phrases, long dashes, sentences over 35 words and formatting.
+  Missing destination links also get a warning.
+- **What the model sees.** One hidden BB thread receives the drafts and service
+  types, `SKILL.md`, the selected Markdown files in `references/` and optional
+  `guidance`. The provider also gets the usual BB and project instructions.
+  247C omits the surrounding conversation, destination lines and dossier.
+  Details inside the draft or examples are still included. Use `feedbackLanguage`
+  for the language of model comments. The reviewer has no 247C tools. BB
+  retains its archived chat. 247C keeps up to 150 completed checks with
+  fingerprints and comments in plugin storage.
+- **Copying.** On BB hosts with the code fence renderer (tested in 0.52.1),
+  let 247C render `text` blocks. The card shows feedback as it arrives.
+  **Copy** and **Copy anyway** copy only the original block. The check never
+  edits drafts or delivers them. If a guide is missing, a model is unavailable
+  or a review takes over two minutes, the card shows an unavailable check.
+  The same applies to more than six drafts in one message or drafts over
+  8,000 characters. There is no substitute model.
+
+To check a specific saved reply or retry an unavailable result, run
+`bb 247c draft-check <worker-thread-id> <message-seq> --json`. This can start
+a review. Repeating the command while it runs or after success reuses its
+result. To disable new reviews, run `bb plugin config 247c unset draftChecks`.
+
 ## Existing external patches
 
 Installations already using `localSettingsPatch` keep their explicit external file as the only active patch. Its version-1 format and behavior remain supported: `{ "version": 1, "settings": { ... } }`. The plugin reads that file instead of creating or applying the managed patch. It does not rewrite a user-owned external file; GUI edits to listed keys remain temporary until the file is edited too. `null` restores a setting's descriptor default. Clear `localSettingsPatch` and reload to use the managed file again. See [external patch compatibility](local-settings.md).
@@ -102,6 +146,9 @@ unchanged. No target-file access is needed to add a shortcut.
 The referenced project's folder and environment, morning-planner automation, provider logins and read-permission allowlists remain in their native **local** BB/provider configuration. Plugin updates do not replace them. Browser preferences also remain local. Do not turn these into source-code edits or copy one computer's IDs to another. The setup agent must inspect the target installation and configure them there; see [the setup guide](setup-agent.md).
 
 ## Backups and another computer
+
+The original snapshot preserves draft check settings. The prepared restore
+settings turn them off until you verify the skill and reviewer on the new host.
 
 Snapshots include the exact local patch separately as `settings/247c.local.patch.json`, as well as effective BB settings. Recovery produces `settings/247c.local.patch.for-restore.json` with source scheduling paused and the old project ID cleared. It leaves the original patch for reference and does not automatically activate it on another computer. Configure local account access, paths and IDs before using the prepared patch.
 

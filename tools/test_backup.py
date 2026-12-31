@@ -59,6 +59,7 @@ class RecoveryTests(unittest.TestCase):
         (root / "settings").mkdir()
         counts = backup.copy_database(self.source, root / "database/data.db")
         backup.dump(root / "settings/247c.json", {"hourlyUpdates": True, "threadProjectId": "proj_old_computer",
+                    "draftChecks": '{"skill":"work-style","providerId":"work","model":"editor"}',
                     "localSettingsPatch": "/old/private/settings.patch.json",
                     "calendarReaderCommand": '["/old/private/calendar-reader"]',
                     "sourceImportRoot": "/old/private/collector", "dayPlannerProjectId": "proj_old",
@@ -110,6 +111,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status FROM sessions").fetchone()[0], "working")
         settings = json.loads((self.root / "restored/settings/247c.for-restore.json").read_text())
         self.assertFalse(settings["hourlyUpdates"])
+        self.assertEqual(settings["draftChecks"], "")
         self.assertEqual(settings["threadProjectId"], "")
         patch = json.loads((self.root / "restored/settings/247c.local.patch.for-restore.json").read_text())
         self.assertEqual(patch["settings"], {k: v for k, v in settings.items() if k != "localSettingsPatch"})
