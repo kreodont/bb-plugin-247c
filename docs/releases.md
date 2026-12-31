@@ -1,5 +1,9 @@
 # 0.6.7
 
+The editor now shades sandbox profiles in `ns-config.json` light green and
+production profiles light red. The tint follows the account in the endpoint
+as you edit. Conflicting or unrecognized targets stay uncolored.
+
 When draft checks are enabled, the same style review now produces a revised
 reply automatically. **Copy** takes the revision when one is available.
 Expand **Original draft** to compare the two and use **Copy anyway** for

@@ -1,17 +1,18 @@
 import type * as MonacoNs from "monaco-editor";
 
-let bootPromise: Promise<typeof MonacoNs> | null = null;
+interface MonacoModule {
+  monaco: typeof MonacoNs;
+  highlightNsConfig: typeof import("./ns-config.js").highlightNsConfig;
+}
 
-export function loadMonaco(baseUrl: string): Promise<typeof MonacoNs> {
+let bootPromise: Promise<MonacoModule> | null = null;
+
+export function loadMonaco(baseUrl: string): Promise<MonacoModule> {
   bootPromise ??= boot(baseUrl);
   return bootPromise;
 }
 
-interface MonacoModule {
-  monaco?: typeof MonacoNs;
-}
-
-async function boot(baseUrl: string): Promise<typeof MonacoNs> {
+async function boot(baseUrl: string): Promise<MonacoModule> {
   await injectStylesheet(`${baseUrl}/editor.css`);
 
   (globalThis as { MonacoEnvironment?: unknown }).MonacoEnvironment = {
@@ -32,7 +33,7 @@ async function boot(baseUrl: string): Promise<typeof MonacoNs> {
     throw new Error("the Monaco bundle did not expose its API");
   }
   registerOccurrenceHighlighting(monaco);
-  return monaco;
+  return loaded;
 }
 
 function registerOccurrenceHighlighting(monaco: typeof MonacoNs): void {

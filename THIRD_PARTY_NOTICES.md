@@ -24,6 +24,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The Monaco Editor distribution is copyright Microsoft Corporation and licensed
-under MIT. Its license is shipped with the generated assets at
+Monaco Editor and jsonc-parser are copyright Microsoft and licensed
+under MIT. Their licenses are shipped with the generated assets at
 `dist/monaco/LICENSE.txt`.

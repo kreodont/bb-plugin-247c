@@ -463,6 +463,13 @@ is installed, save open edits and disable it after updating. A client with an
 explicit file-opener preference can select **247C File Editor**. Files and pinned
 shortcuts remain on their original machines; installation does not sync them.
 
+In `ns-config.json`, the editor lightly shades sandbox profiles green and
+production profiles red. Hover over the stripe beside a block for the
+environment name. The editor checks the NetSuite account host in `endpointUrl`
+and any `compid` locally. Profile names have no effect. Unknown or conflicting
+targets stay uncolored. Compare keeps its usual colors for additions and
+deletions.
+
 ### Compare files and review worker changes
 
 Open a text file and choose **Compare**. The original is read-only. You can

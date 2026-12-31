@@ -1,0 +1,25 @@
+/* Monaco paints these under the existing syntax, search and selection colors. */
+.monaco-editor .c247-ns-sandbox,
+.monaco-editor .c247-ns-sandbox-edge {
+  --c247-account: var(--color-green-500, #22c55e);
+}
+
+.monaco-editor .c247-ns-production,
+.monaco-editor .c247-ns-production-edge {
+  --c247-account: var(--color-red-500, #ef4444);
+}
+
+.monaco-editor .c247-ns-sandbox,
+.monaco-editor .c247-ns-production {
+  background-color: color-mix(in srgb, var(--c247-account) 8%, transparent);
+}
+
+.monaco-editor.vs-dark .c247-ns-sandbox,
+.monaco-editor.vs-dark .c247-ns-production {
+  background-color: color-mix(in srgb, var(--c247-account) 11%, transparent);
+}
+
+.monaco-editor .c247-ns-sandbox-edge,
+.monaco-editor .c247-ns-production-edge {
+  box-shadow: inset -2px 0 color-mix(in srgb, var(--c247-account) 40%, transparent);
+}

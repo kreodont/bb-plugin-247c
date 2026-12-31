@@ -183,6 +183,7 @@ function MonacoFileOpener({
 
   useEffect(() => {
     let disposed = false;
+    let removeHighlights: (() => void) | undefined;
     setStatus({ kind: "loading" });
     setComparing(false);
     setPreview(null);
@@ -218,7 +219,7 @@ function MonacoFileOpener({
         }
         setDisplayPath(file.absolutePath);
 
-        const monaco = await loadMonaco(baseUrl);
+        const { monaco, highlightNsConfig } = await loadMonaco(baseUrl);
         if (disposed) return;
         const container = containerRef.current;
         if (!container) return;
@@ -244,6 +245,7 @@ function MonacoFileOpener({
           overflowWidgetsDomNode: overflowWidgetsNode(),
         });
         editorRef.current = editor;
+        removeHighlights = highlightNsConfig(editor, file.absolutePath);
         const controller = new SaveController({
           initialSha256: file.sha256,
           readContent: () => editor.getValue(),
@@ -301,6 +303,7 @@ function MonacoFileOpener({
 
     return () => {
       disposed = true;
+      removeHighlights?.();
       controllerRef.current?.dispose();
       controllerRef.current = null;
       if (editorRef.current) forgetEditor(editorRef.current);

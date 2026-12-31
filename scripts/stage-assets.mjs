@@ -30,7 +30,10 @@ const esbuild = require("esbuild");
 const outDir = path.join(pluginRoot, "dist", "monaco");
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
-await copyFile(path.join(pluginRoot, "node_modules/monaco-editor/LICENSE"), path.join(outDir, "LICENSE.txt"));
+const editorLicenses = await Promise.all(["monaco-editor/LICENSE", "jsonc-parser/LICENSE.md"].map(
+  file => readFile(path.join(pluginRoot, "node_modules", file), "utf8"),
+));
+await writeFile(path.join(outDir, "LICENSE.txt"), editorLicenses.map(text => text.trim().replace(/\r\n/g, "\n")).join("\n\n") + "\n");
 
 const shared = {
   bundle: true,
@@ -87,6 +90,7 @@ const missing = [
   ["word navigation", () => output.includes("cursorWordLeft")],
   ["line sorting", () => output.includes("sortLinesAscending")],
   ["comparison editor", () => output.includes("createDiffEditor")],
+  ["configuration highlighting", () => output.includes("highlightNsConfig")],
   ["editor worker bootstrap", () => Object.keys(worker.metafile.inputs).some(path => path.endsWith("/editor/editor.worker.js"))],
 ]
   .filter(([, present]) => !present())

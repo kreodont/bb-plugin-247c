@@ -26,6 +26,7 @@ const editor = vi.hoisted(() => ({
   dispose: vi.fn(),
 }));
 const create = vi.hoisted(() => vi.fn(() => editor));
+const highlightNsConfig = vi.hoisted(() => vi.fn());
 const modified = vi.hoisted(() => ({ onDidFocusEditorWidget: vi.fn(), addCommand: vi.fn() }));
 const original = vi.hoisted(() => ({ dispose: vi.fn() }));
 const diff = vi.hoisted(() => ({
@@ -42,9 +43,12 @@ const createModel = vi.hoisted(() => vi.fn(() => original));
 const createDiffEditor = vi.hoisted(() => vi.fn(() => diff));
 vi.mock("./lib/monaco-loader.js", () => ({
   loadMonaco: async () => ({
-    editor: { create, createModel, createDiffEditor },
-    KeyMod: { CtrlCmd: 1 },
-    KeyCode: { KeyS: 2 },
+    monaco: {
+      editor: { create, createModel, createDiffEditor },
+      KeyMod: { CtrlCmd: 1 },
+      KeyCode: { KeyS: 2 },
+    },
+    highlightNsConfig,
   }),
   overflowWidgetsNode: () => document.body,
   setOverflowWidgetsTheme: vi.fn(),
@@ -99,6 +103,18 @@ const range = (startLineNumber: number, endLineNumber = startLineNumber) => ({
 
 beforeEach(() => { vi.clearAllMocks(); editor.getValue.mockReturnValue("fixture"); });
 afterEach(cleanup);
+
+it("attaches highlighting to the opened file and cleans it up on navigation without a save", async () => {
+  const close = vi.fn(), write = vi.fn();
+  highlightNsConfig.mockReturnValueOnce(close);
+  const absolutePath = "/fixture/cli/ns-config.json";
+  const slot = mount(null, () => ({ ...file, absolutePath }), write, undefined, "cli/ns-config.json");
+  await waitFor(() => expect(highlightNsConfig).toHaveBeenCalledWith(editor, absolutePath));
+  slot.lifecycle.rerender(<Component {...base} />);
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(write).not.toHaveBeenCalled();
+  expect(editor.setValue).not.toHaveBeenCalled();
+});
 
 it("displays and copies the full host-native path while retaining relative RPC targets", async () => {
   const absolutePath = "C:\\Work\\clients\\sample.csv";
