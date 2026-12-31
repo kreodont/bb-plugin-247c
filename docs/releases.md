@@ -1,3 +1,13 @@
+# 0.6.6
+
+A worker can forward misplaced source messages to an existing task. With
+Automatic work on, each selected message must identify the same single task
+by ticket key or primary link. Otherwise the work chat shows the quotes and
+asks you to choose the destination or cancel. The destination receives the
+original quotes and links. The original task keeps its history. Forwarding
+leaves task fields and reported time unchanged. No database migration is
+required.
+
 # 0.6.5
 
 Work chats can now show feedback next to a reply before you copy it. 247C

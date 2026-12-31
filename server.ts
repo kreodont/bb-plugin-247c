@@ -1,6 +1,9 @@
 import { SourceThreadArchives } from "./source-thread-archives.js";
 import { DraftChecks } from "./draft-checks/runtime.js";
 import { STYLE_TOOL, styleInstructions } from "./draft-checks/style.js";
+import { SourceForwarding, forwardingGuide } from "./source-forward.js";
+import { forwardSelection } from "./source-forward-contracts.js";
+import { listForwardTargets } from "./source-forward-targets.js";
 import { WaitingScheduler } from "./waiting-scheduler.js";
 import { AutomaticWork } from "./automatic-work.js";
 import { automaticWorkGuide } from "./automation-prompts.js";
@@ -133,6 +136,7 @@ export default async function plugin(bb: BbPluginApi) {
   const inbox = new ProposalInbox(repo, sync.store, runtime, automatic);
   const chatUpdates = new SourceChatUpdates(bb, repo, runtime, chatDefaults, automatic);
   const deliverChatUpdates = () => { void chatUpdates.flush().catch(() => bb.log.warn("Accepted chat updates could not be processed; saved requests will resume automatically.")); };
+  const forwarding = new SourceForwarding(bb, sync.store, automatic, deliverChatUpdates);
   const updaterHealth = new UpdaterHealth(bb, () => configuration, () => Date.now(),
     () => evaluateNativeUpdater(sync.store.nativeHealthRuns(), configuration, Date.now()));
   if (days.calendarState().status === "running") days.saveCalendarState({ ...days.calendarState(), status: "error", message: "The calendar check was interrupted. Run it again." });
@@ -140,6 +144,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   const openReview = createReviewOpener(bb);
   bb.rpc.register(rpcContract, {
+    forwardTargets: input => listForwardTargets(repo, input),
+    forwardQuotes: ({ updateId, ref, offset }) => forwarding.reviewQuotes(updateId, ref, offset),
     draftCheck: input => draftChecks.status(input),
     automationState: () => automatic.state(),
     automationSet: async ({ enabled }) => { await settings.experimental_set({ automaticProcessing: enabled }); configuration = await settings.get(); return automatic.state(); },
@@ -382,6 +388,13 @@ export default async function plugin(bb: BbPluginApi) {
     async execute({ query, offset, id }) { return boundedJson(await knowledge!.search(query, offset, id)); },
   });
   bb.agents.registerTool({
+    name: "c247_forward_update",
+    description: "Inspect or forward a misplaced [247C update ID] received in this active task chat. Pass updateId alone to list saved message refs. Use inspect with one ref to read its full quotes. Follow nextOffset in either preview. Pass messages with 1–8 refs to forward those quotes. suggestedTicket is a hint, never permission. Set askUser when uncertain. The host can ask the user to select a destination. A recorded delivery can still be queued.",
+    instructions: forwardingGuide,
+    parameters: forwardSelection,
+    execute: (input, ctx) => forwarding.execute(input, ctx).then(boundedJson),
+  });
+  bb.agents.registerTool({
     name: "c247_tasks", description: "List personal 247C task dossiers. Returns up to 500 records with total count. Tasks are separate from BB projects and threads.",
     parameters: z.object({ history: z.boolean().default(false) }).strict(),
     execute({ history }, ctx) {
@@ -503,7 +516,8 @@ export default async function plugin(bb: BbPluginApi) {
         ? [conversation ? "" : draftTimingGuide, freshContext, emptyChat ? emptyChatInstructions(session, configuration.automaticProcessing) : "", configuration.automaticProcessing && conversation ? automaticWorkGuide : "", replyVerificationGuide, draftDestinationGuide].filter(Boolean).join("\n\n") : "";
     const timeTools = ["c247_day", "c247_plan_add", "c247_time_edit", "c247_plan_move", "c247_time_report"];
     const writing = worker && configuration.draftChecks ? [STYLE_TOOL] : [];
-    return { skills: [], tools: reviewer ? [] : worker ? ["c247_read", "c247_knowledge", ...writing, ...timeTools, ...(conversation ? [] : ["c247_submit_result"])] : ["c247_tasks", "c247_read", "c247_knowledge", "c247_create", "c247_propose", "c247_sync_status", "c247_sync_start", ...timeTools],
+    const workerTools = !conversation ? ["c247_submit_result"] : freshContext ? ["c247_forward_update"] : [];
+    return { skills: [], tools: reviewer ? [] : worker ? ["c247_read", "c247_knowledge", ...writing, ...timeTools, ...workerTools] : ["c247_tasks", "c247_read", "c247_knowledge", "c247_create", "c247_propose", "c247_sync_status", "c247_sync_start", ...timeTools],
       ...(reviewer || worker || localInstructions ? { instructions: instructions(reviewer ? "This is a separate 247C recording/review session. Use only the supplied snapshots. Do not invoke tools or delegate. Return the requested JSON." : workerGuide) } : {}) };
   });
 
